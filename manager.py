@@ -203,7 +203,7 @@ class Window(QMainWindow):
         a.addStretch()
         ok=(m.game/'ChainedBeasts.exe').exists()
         a.addWidget(label('  ●   '+('Game detected' if ok else 'Select game folder'),13,'#8ee0bc' if ok else '#ffc781'))
-        a.addWidget(label('  BeastManager v0.2.3',12,'#a69db6'))
+        a.addWidget(label('  BeastManager v0.2.4',12,'#a69db6'))
         main=QWidget()
         h.addWidget(main,1)
         l=box(main,32,28,20)
@@ -280,20 +280,37 @@ class Window(QMainWindow):
             foot.addWidget(btn(('Update ' if release['url'] else 'View ')+release['version'],lambda:self.update([k]) if release['url'] else link.click(),'primary'))
         self.list.addWidget(frame)
         return frame
-    def apply(self):
+    def apply(self,approved=None):
         extra={}
         if self.m.active and not (self.m.game/'BepInEx/core/BepInEx.Core.dll').exists():
             check(ask('Install the bundled BepInEx 6 loader with these mods?'),'Installation cancelled.')
             extra=self.m.framework()
-        self.m.apply(extra=extra)
+        self.m.apply(extra=extra,approved=approved)
         self.draw()
+    def confirm_replace(self,mod,conflicts,origin):
+        dialog=QMessageBox(self)
+        dialog.setWindowTitle('Existing installation detected')
+        dialog.setIcon(QMessageBox.Warning)
+        dialog.setTextFormat(Qt.PlainText)
+        dialog.setText(f"Back up existing files and install {mod['name']} {mod['version']}?")
+        paths='\n'.join(list(conflicts)[:3])
+        if len(conflicts)>3: paths+=f'\n… and {len(conflicts)-3} more'
+        dialog.setInformativeText(f"These files differ from the ZIP and are outside BeastManager’s control:\n\n{paths}\n\nA verified copy will be saved in data/backups before replacement.\nUpdate source: {origin}\nOnly install trusted packages.")
+        dialog.setDetailedText('\n'.join(conflicts))
+        replace=dialog.addButton('Back up and replace',QMessageBox.AcceptRole)
+        cancel=dialog.addButton(QMessageBox.Cancel)
+        dialog.setDefaultButton(cancel)
+        dialog.setEscapeButton(cancel)
+        dialog.exec()
+        return dialog.clickedButton()==replace
+
     def import_zip(self,p):
         check(p.stat().st_size<160_000_000,'Package too large')
         b=p.read_bytes()
         v,files=unpack(b)
         k=v['id']
         old=self.m.s['mods'].get(k)
-        same=all(self.m.path(n).is_file() and sha(self.m.path(n).read_bytes())==sha(x) for n,x in files.items())
+        same,conflicts=self.m.inspect_import(files)
         action='Replace across all profiles' if old else ('Manage existing installation' if same else 'Install and enable')
         origin=homepage(source(v)) or 'Local ZIP'
         prompt=f"{action} — {v['name']} {v['version']}?\n\nUpdates: {origin}\n\nOnly install trusted plugins. They run with your account permissions."
@@ -302,10 +319,13 @@ class Window(QMainWindow):
             action='Update' if after>before else ('Downgrade' if after<before else 'Replace')
             prompt=f"{action} {v['name']} across all profiles?\\n\\n{old['version']} → {v['version']}\\nUpdates: {origin}\\n\\nOnly import trusted packages."
         if old and source(old)!=source(v): prompt+='\n\nThe update source will change.'
-        if ask(prompt):
-            self.m.add(b)
-            if not old: self.m.active.append(k)
-            self.apply()
+        if old: conflicts={}
+        if conflicts:
+            if not self.confirm_replace(v,conflicts,origin): return
+        elif not ask(prompt): return
+        self.m.add(b)
+        if not old: self.m.active.append(k)
+        self.apply(conflicts)
     def manual(self):
         p=QFileDialog.getOpenFileName(self,'Import mod',str(ROOT),'Mod packages (*.zip)')[0]
         if p: self.import_zip(Path(p))

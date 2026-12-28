@@ -143,7 +143,7 @@ def latest(m):
         key=os.getenv('NEXUS_API_KEY')
         check(key,'Set NEXUS_API_KEY for version checks or visit the mod page')
         info=json.loads(download(f"https://api.nexusmods.com/v1/games/{u['game']}/mods/{u['modId']}.json",2_000_000,
-            {'apikey':key,'Application-Name':'Chained Beasts Mod Manager','Application-Version':'0.2.3'}))
+            {'apikey':key,'Application-Name':'Chained Beasts Mod Manager','Application-Version':'0.2.4'}))
         v=info['version']
     else:
         github=p=='github'
@@ -239,9 +239,40 @@ class Manager:
             p=self.path(n)
             if h is None: p.unlink(missing_ok=True)
             else: atomic(p,self.read(h))
-    def commit(self,changes):
+    def inspect_import(self,files):
+        tracked={n.casefold() for mod in self.s['mods'].values() for n in mod['files']}
+        same=True
+        conflicts={}
+        for n,data in files.items():
+            path=self.path(n)
+            digest=sha(path.read_bytes()) if path.is_file() else None
+            if digest!=sha(data):
+                same=False
+                if digest is not None and n.casefold() not in tracked:
+                    conflicts[n]=digest
+        return same,conflicts
+
+    def backup_import(self,approved):
+        from datetime import datetime
+        stamp=datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+        dest=self.base/'backups'/('before-import-'+stamp+'.zip')
+        buf=io.BytesIO()
+        with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as archive:
+            for n,h in approved.items():
+                archive.writestr(n,self.read(h))
+        atomic(dest,buf.getvalue())
+        with zipfile.ZipFile(dest) as archive:
+            check(all(sha(archive.read(n))==h for n,h in approved.items()),'Backup verification failed')
+
+    def commit(self,changes,observed=None,approved=None):
         self.guard()
         before=self.snapshot(changes)
+        for n,h in (observed or {}).items():
+            check(before[n]==h,'File changed while installing. Retry the import: '+n)
+        if approved:
+            for n,h in approved.items():
+                check(n.startswith(PL) and before.get(n)==h and changes.get(n),'File changed since confirmation: '+n)
+            self.backup_import(approved)
         old=json.loads(self.state.read_bytes()) if self.state.exists() else dict(game=str(self.game),mods={},profiles={'Default':[]},current='Default',owned={})
         check(old['game']==str(self.game),'Game location changed')
         delta={n:h for n,h in changes.items() if before[n]!=h}
@@ -258,10 +289,15 @@ class Manager:
         check(old['game']==str(self.game) and self.snapshot(after)==after,'Files changed since backup')
         self.s=old
         self.commit(before)
-    def apply(self,enable_loader=False,extra=None):
+    def apply(self,enable_loader=False,extra=None,approved=None):
         wanted=self.plan()
         changes=extra or {}
-        for n,h in self.snapshot(set(wanted)|set(self.s['owned'])).items():
+        observed=self.snapshot(set(wanted)|set(self.s['owned']))
+        for n,h in observed.items():
+            if approved and n in approved:
+                check(n in wanted and n not in self.s['owned'] and h==approved[n],'File changed since confirmation: '+n)
+                changes[n]=wanted[n]
+                continue
             check(h in (self.s['owned'].get(n),wanted.get(n)) or h is None,'External file conflict: '+n)
             changes[n]=wanted.get(n)
         self.s['owned']=wanted
@@ -273,7 +309,7 @@ class Manager:
                 check(count,'Unknown Doorstop configuration')
                 changes[n]=self.blob(b)
             else: raise ValueError('Install BepInEx first.')
-        self.commit(changes)
+        self.commit(changes,observed,approved)
     def framework(self):
         b=(ROOT/'loader.zip').read_bytes()
         check(sha(b)==(ROOT/'loader.sha256').read_text().strip(),'Invalid loader archive')

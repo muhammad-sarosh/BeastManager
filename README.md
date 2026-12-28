@@ -15,6 +15,10 @@ Extract the complete Windows ZIP to a writable folder outside the game directory
 5. Settings edits generated BepInEx .cfg files as text. Launch a plugin at least once to generate its settings. In-game preset data is separate.
 6. Undo last change restores the previous managed files and profile state if the files still match. It does not back up game saves. Make independent save backups before trying gameplay mods.
 
+## Importing a manually installed mod
+
+If a new package conflicts with an unmanaged plugin, review the listed files. **Cancel** leaves them alone. **Back up and replace** verifies a ZIP of the originals in `data/backups` before installing the new files. Use **Settings → Undo last change** immediately after import to reverse it. The backup ZIP stays available after later changes. Files already tracked by BeastManager remain protected from unexpected external edits.
+
 ## Playing together
 
 Duplicate a profile, rename it and toggle mods in Library. Export shares JSON without executables. Import checks for the exact installed versions first. Compare party reads a friend's export and reports differences for mods marked everyone. This is a manual preflight, without live lobby integration. Host requirements and configuration differences must be checked separately. Unmanaged plugins are outside profiles. Each installed mod has one version shared across profiles.

@@ -99,3 +99,46 @@ with tempfile.TemporaryDirectory(dir=ui.ROOT/'.build') as temp:
             w.loadprofile(False)
         assert w.m.s['current']=='Shared'
 print('Profile actions, local updates and Nexus source adoption passed')
+from PySide6.QtCore import QTimer
+with tempfile.TemporaryDirectory(dir=ui.ROOT/'.build') as temp:
+    root=Path(temp)
+    state=root/'data'
+    m=create(state)
+    m.s['game']=str(root)
+    m.save()
+    for file in ('BepInEx/core/BepInEx.Core.dll','doorstop_config.ini'):
+        ui.atomic(root/file,b'enabled = true')
+    package=root/'mod.zip'
+    write_package('2.0.0')
+    ui.atomic(root/plugin,b'original')
+    with patch.object(create,'guard'),patch.object(ui,'Manager',side_effect=lambda:create(state)):
+        w.draw('Library')
+        def choose(replace):
+            dialog=app.activeModalWidget()
+            cancel=dialog.button(ui.QMessageBox.Cancel)
+            assert dialog.defaultButton()==cancel
+            assert plugin in dialog.informativeText()
+            if replace:
+                next(b for b in dialog.buttons() if b.text()=='Back up and replace').click()
+            else: cancel.click()
+        QTimer.singleShot(50,lambda:choose(False))
+        w.import_zip(package)
+        assert (root/plugin).read_bytes()==b'original' and not w.m.active
+        assert not (state/'backups').exists()
+        QTimer.singleShot(50,lambda:choose(True))
+        w.import_zip(package)
+        assert (root/plugin).read_bytes()==b'2.0.0' and w.m.active==['demo']
+        with ui.zipfile.ZipFile(next((state/'backups').glob('*.zip'))) as z:
+            assert z.read(plugin)==b'original'
+        w.m.restore()
+        assert (root/plugin).read_bytes()==b'original' and not w.m.active
+        w.draw()
+        def changed(*args):
+            (root/plugin).write_bytes(b'changed')
+            return True
+        with patch.object(w,'confirm_replace',side_effect=changed):
+            try: w.import_zip(package)
+            except ValueError as e: assert 'changed since confirmation' in str(e)
+            else: raise AssertionError('Replaced changed file')
+        assert (root/plugin).read_bytes()==b'changed'
+print('Cancel, approved replacement, ZIP backup, undo and file change protection passed')
