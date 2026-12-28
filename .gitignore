@@ -1,0 +1,9 @@
+.build/
+dist/
+data/
+__pycache__/
+*.spec
+*.zip
+*.pyc
+loader.sha256
+manager.lock

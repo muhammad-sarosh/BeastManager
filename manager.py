@@ -1,0 +1,404 @@
+from engine import *
+from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QLabel,QPushButton,QVBoxLayout,QHBoxLayout,QFrame,QComboBox,QLineEdit,QScrollArea,QMessageBox,QInputDialog,QFileDialog,QDialog,QPlainTextEdit)
+from PySide6.QtGui import QPainter,QColor,QPolygon,QLinearGradient,QIcon,QPixmap,QDesktopServices,QPen
+from PySide6.QtCore import Qt,QPoint,QUrl,QThread,Signal
+import random
+
+STYLE="""
+QWidget {background:#131219;color:#f6f2fa;font: 14px 'Segoe UI';}
+QFrame#rail {background:#1b1924;border-right:1px solid #302d3c}
+QLabel {background:transparent}
+QPushButton,QComboBox,QLineEdit,QPlainTextEdit {background:#282533;padding:9px 14px;border:1px solid #3b3649;border-radius:7px}
+QPushButton:hover,QComboBox:hover {background:#393348;border-color:#89769e}
+QPushButton#nav {text-align:left;background:transparent;border:none;color:#bbb4c9;padding:12px}
+QPushButton#nav:hover,QPushButton#selected {text-align:left;background:#393047;color:#f3ceff;border:none;padding:12px}
+QPushButton#primary {background:#ffc171;color:#291925;font-weight:700;border:none;padding:12px 19px}
+QPushButton#primary:hover {background:#ffda97}
+QPushButton#on {background:#233731;color:#86e5bd;border:1px solid #355548}
+QPushButton:disabled {color:#888295}
+QFrame#card {background:#201e29;border:1px solid #34303f;border-radius:12px}
+QFrame#card:hover {border-color:#554964}
+QScrollArea {border:none}
+QScrollBar:vertical {width:8px;background:transparent}
+QScrollBar::handle:vertical {background:#494356;border-radius:4px;min-height:26px}
+QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {height:0}
+"""
+def label(t,size=14,color='#f6f2fa',bold=False):
+    w=QLabel()
+    w.setTextFormat(Qt.PlainText)
+    w.setText(str(t))
+    w.setStyleSheet(f'color:{color};font-size:{size}px;font-weight:{700 if bold else 400}')
+    return w
+def btn(t,f,style=''):
+    w=QPushButton(t)
+    w.setObjectName(style)
+    w.setCursor(Qt.PointingHandCursor)
+    w.clicked.connect(lambda: window.run(f))
+    return w
+def row(layout,*widgets):
+    h=QHBoxLayout()
+    h.setSpacing(10)
+    for w in widgets:
+        if w is None: h.addStretch()
+        else: h.addWidget(w)
+    layout.addLayout(h)
+    return h
+def box(w,x,y,gap=12):
+    l=QVBoxLayout(w)
+    l.setContentsMargins(x,y,x,y)
+    l.setSpacing(gap)
+    return l
+def ask(t):
+    return QMessageBox.question(window,'Chained Beasts',t)==QMessageBox.Yes
+
+class Banner(QFrame):
+    def paintEvent(self,e):
+        p=QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w,h=self.width(),self.height()
+        c=QColor
+        g=QLinearGradient(0,0,w,h)
+        for a,b in [(0,'#342642'),(.53,'#673859'),(.8,'#ca6472'),(1,'#754064')]: g.setColorAt(a,c(b))
+        p.setPen(Qt.NoPen)
+        p.setBrush(g)
+        p.drawRoundedRect(self.rect(),14,14)
+        rng=random.Random(25)
+        p.setBrush(c('#ffdbac'))
+        for _ in range(65): p.drawEllipse(QPoint(rng.randrange(18,w-16),rng.randrange(8,h-12)),1,1)
+        x=int(w*.79)
+        for r,col in [(84,'#20ffd394'),(68,'#33ffcc86'),(55,'#ffca81')]:
+            p.setBrush(c(col))
+            p.drawEllipse(QPoint(x,86),r,r)
+        for j,col in enumerate(['#994959','#653453','#422941','#291e35']):
+            p.setBrush(c(col))
+            pts=[QPoint(9,h-6)]
+            for i in range(33):
+                y=90+j*23+rng.randrange(-28,23)+int(22*(1-abs(i-24)/8))
+                pts.append(QPoint(9+(w-18)*i//32,min(h-5,y+max(0,17-i)*7)))
+            p.drawPolygon(QPolygon(pts+[QPoint(w-9,h-5)]))
+        p.setBrush(c('#2b2038'))
+        for i in range(-4,5):
+            y=103-i*i*2
+            p.drawRect(x+i*21-4,y,9,62)
+            p.drawRect(x+i*21-6,y-4,13,6)
+        p.setPen(QPen(c('#2b2038'),10))
+        p.drawArc(x-90,43,180,96,180*16,180*16)
+        p.end()
+
+class Worker(QThread):
+    done=Signal(object,object)
+    def __init__(self,fn):
+        super().__init__()
+        self.fn=fn
+    def run(self):
+        try: self.done.emit(self.fn(),None)
+        except Exception as e: self.done.emit(None,str(e))
+
+class Window(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle('Chained Beasts   /   Mod Manager')
+        self.resize(1140,740)
+        self.setMinimumSize(970,650)
+        self.page='Library'
+        self.catalog={m['id']:m for m in REG}
+        self.busy=False
+        self.draw()
+    def run(self,f):
+        try: f()
+        except Exception as e:
+            QMessageBox.warning(self,'Could not complete action',str(e))
+            self.draw()
+    def background(self,fn,callback):
+        self.busy=True
+        self.centralWidget().setEnabled(False)
+        self.statusBar().showMessage('Contacting GitHub…')
+        self.worker=Worker(fn)
+        self.callback=callback
+        self.worker.done.connect(self.finished)
+        self.worker.start()
+    def finished(self,value,error):
+        self.worker.wait()
+        self.busy=False
+        self.centralWidget().setEnabled(True)
+        self.statusBar().clearMessage()
+        if error: QMessageBox.warning(self,'GitHub',error)
+        else: self.run(lambda:self.callback(value))
+    def closeEvent(self,e):
+        if self.busy: e.ignore()
+    def disk(self,m):
+        return (ROOT/(m['id']+'.zip'))
+    def existing(self):
+        found={}
+        for m in REG:
+            if not m.get('dll') or m['id'] in self.m.s['mods'] or not self.disk(m).exists(): continue
+            p=self.m.game/PL/m['dll']
+            if p.is_file() and p.read_bytes()==unpack(self.disk(m).read_bytes(),m)[1][PL+m['dll']]:
+                found[m['id']]=m
+        return found
+    def draw(self,page=None):
+        if page: self.page=page
+        self.m=m=Manager()
+        self.external=self.existing()
+        root=QWidget()
+        self.setCentralWidget(root)
+        h=QHBoxLayout(root)
+        h.setContentsMargins(0,0,0,0)
+        h.setSpacing(0)
+        rail=QFrame()
+        rail.setObjectName('rail')
+        rail.setFixedWidth(224)
+        h.addWidget(rail)
+        a=box(rail,18,28,6)
+        a.addWidget(label('  CHAINED BEASTS',18,'#ffc781',True))
+        a.addWidget(label('   M O D   M A N A G E R',11,'#c6b5d4',True))
+        a.addSpacing(35)
+        a.addWidget(label('   ACTIVE PROFILE',11,'#aba1ba',True))
+        combo=QComboBox()
+        combo.addItems(m.s['profiles'])
+        combo.setCurrentText(m.s['current'])
+        combo.textActivated.connect(lambda k:self.run(lambda:self.switch(k)))
+        a.addWidget(combo)
+        a.addSpacing(23)
+        for icon,k in zip(['◫','◇','♙','⚙'],['Library','Discover','Profiles','Settings']):
+            a.addWidget(btn(icon+'     '+k,lambda k=k:self.draw(k),'selected' if k==self.page else 'nav'))
+        a.addStretch()
+        ok=(m.game/'ChainedBeasts.exe').exists()
+        a.addWidget(label('  ●   '+('Game detected' if ok else 'Select game folder'),13,'#8ee0bc' if ok else '#ffc781'))
+        a.addWidget(label('  Manager   0.1.0',12,'#a69db6'))
+        main=QWidget()
+        h.addWidget(main,1)
+        l=box(main,32,28,20)
+        row(l,label(self.page,30,bold=True),None,btn('Check updates',self.updates),btn('＋  Import ZIP',self.manual))
+        if self.page in ('Library','Discover'):
+            banner=Banner()
+            banner.setFixedHeight(178)
+            b=box(banner,26,20,5)
+            b.addWidget(label('S T E A M     /     '+m.s['current'].upper(),11,'#ffdbab',True))
+            b.addWidget(label('Chained Beasts',30,bold=True))
+            b.addSpacing(8)
+            row(b,btn('▶   Launch modded',lambda:self.launch(True),'primary'),btn('Play vanilla',lambda:self.launch(False)),None)
+            l.addWidget(banner)
+            search=QLineEdit()
+            search.setPlaceholderText('Search mods…')
+            search.setFixedWidth(215)
+            row(l,label((f'{len(m.active)+len(self.external)} enabled' if self.page=='Library' else 'Mod catalog'),18,bold=True),None,search)
+        scroll=QScrollArea()
+        scroll.setWidgetResizable(True)
+        body=QWidget()
+        scroll.setWidget(body)
+        l.addWidget(scroll)
+        self.list=box(body,0,0)
+        if self.page in ('Library','Discover'):
+            items=(m.s['mods']|self.external) if self.page=='Library' else self.catalog
+            cards=[(v['name'].lower(),self.card(k,v)) for k,v in items.items()]
+            search.textChanged.connect(lambda text:[w.setVisible(text.lower() in n) for n,w in cards])
+            if not cards:
+                self.list.addWidget(label('Your library is empty. Choose a mod to get started.',16))
+                row(self.list,btn('Browse Discover',lambda:self.draw('Discover'),'primary'),None)
+        elif self.page=='Profiles': self.profiles()
+        else: self.settings()
+        self.list.addStretch()
+    def card(self,k,v):
+        frame=QFrame()
+        frame.setObjectName('card')
+        l=box(frame,20,16,9)
+        active=k in self.m.active
+        cat=self.catalog.get(k)
+        installed=k in self.m.s['mods']
+        update=installed and cat and tuple(map(int,cat['version'].split('.')))>tuple(map(int,self.m.s['mods'][k]['version'].split('.')))
+        badge=label({'presets':'◈','couch-online':'∞'}.get(k,'✧'),32)
+        badge.setAlignment(Qt.AlignCenter)
+        badge.setFixedSize(55,55)
+        badge.setStyleSheet(badge.styleSheet()+(';background:#443354;color:#edbfff;' if k!='couch-online' else ';background:#503143;color:#ffa994;')+'border-radius:12px')
+        r=row(l,badge)
+        col=QVBoxLayout()
+        r.addLayout(col,1)
+        row(col,label(v['name'],17,bold=True),label('v'+v['version'],13,'#b5a9c6'),None)
+        sub=label(v.get('description',k),13,'#c3bbcf')
+        sub.setWordWrap(True)
+        col.addWidget(sub)
+        if update: r.addWidget(btn('Update',lambda:self.install(cat)))
+        if k in self.external: r.addWidget(btn('Manage',lambda:self.install(v)))
+        elif not installed: r.addWidget(btn('Install',lambda:self.install(v),'primary'))
+        else:
+            r.addWidget(btn('✓  Enabled' if active else 'Disabled',lambda:self.toggle(k),'on' if active else ''))
+            r.addWidget(btn('Remove',lambda:self.remove(k)))
+        l.addWidget(label({'local':'Local only','everyone':'All players need this version','host':'Host only'}[v['scope']]+('    ·    Found in game folder' if k in self.external else ''),12,'#ccabdF'))
+        self.list.addWidget(frame)
+        return frame
+    def apply(self):
+        extra={}
+        if self.m.active and not (self.m.game/'BepInEx/core/BepInEx.Core.dll').exists():
+            check(ask('Install the bundled BepInEx 6 loader with these mods?'),'Installation cancelled.')
+            extra=self.m.framework()
+        self.m.apply(extra=extra)
+        self.draw()
+    def install(self,v):
+        if self.disk(v).exists() and any(r['id']==v['id'] and r['version']==v['version'] for r in REG):
+            self.accept(self.disk(v).read_bytes(),v)
+        else:
+            def fetch():
+                m=v if v.get('url') else latest(v)
+                b=download(m['url'])
+                if m.get('digest'): check('sha256:'+sha(b)==m['digest'],'Release checksum mismatch')
+                return b,m
+            self.background(fetch,lambda pair:self.accept(*pair))
+    def manual(self):
+        p=QFileDialog.getOpenFileName(self,'Import mod',str(ROOT),'Mod packages (*.zip)')[0]
+        if p:
+            check(Path(p).stat().st_size<160_000_000,'Package too large')
+            self.accept(Path(p).read_bytes())
+    def accept(self,b,expected=None):
+        v,files=unpack(b,expected)
+        k=v['id']
+        old=self.m.s['mods'].get(k)
+
+        if ask(('Replace across all profiles' if old else 'Manage and enable')+' '+v['name']+' '+v['version']+'?\n\n'+str(len(files))+' plugin files. Only use trusted mods. They run with your account permissions.'):
+            self.m.add(b,expected)
+            if not old: self.m.active.append(k)
+            self.apply()
+    def toggle(self,k):
+        a=self.m.active
+        if k in a: a.remove(k)
+        else: a.append(k)
+        self.apply()
+    def remove(self,k):
+        if ask('Remove '+k+' from every profile? Configuration and backup files will remain.'):
+            for a in self.m.s['profiles'].values():
+                if k in a: a.remove(k)
+            del self.m.s['mods'][k]
+            self.apply()
+    def updates(self):
+        def fetch():
+            result,errors={},[]
+            for k,v in self.catalog.items():
+                try: result[k]=latest(v)
+                except Exception as e: errors.append(k+' — '+str(e))
+            return result,errors
+        def show(pair):
+            result,errors=pair
+            self.catalog.update(result)
+            self.draw()
+            QMessageBox.information(self,'GitHub releases','\n'.join([k+'   '+v['version'] for k,v in result.items()]+errors))
+        self.background(fetch,show)
+    def launch(self,mode):
+        if mode and not (self.m.game/'doorstop_config.ini').exists():
+            check(ask('Install BepInEx before launch?'),'Launch cancelled.')
+            self.m.apply(extra=self.m.framework())
+        if not mode and not ask('Disable Doorstop for vanilla play? It stays disabled until you launch modded.'): return
+        self.m.apply(mode)
+        check(QDesktopServices.openUrl(QUrl('steam://rungameid/3569420')),'Steam could not open.')
+    def switch(self,k):
+        self.m.s['current']=k
+        self.apply()
+    def profiles(self):
+        l=self.list
+        l.addWidget(label('Mod profiles',21,bold=True))
+        t=label('Profiles share installed versions and settings. Manage existing plugins before sharing. Unmanaged files stay active.',14,'#c3bbcf')
+        t.setWordWrap(True)
+        l.addWidget(t)
+        row(l,btn('Duplicate active',self.duplicate),btn('Export',self.export),btn('Import',lambda:self.loadprofile(False)),btn('Compare party',lambda:self.loadprofile(True)),None)
+        for k,a in self.m.s['profiles'].items():
+            row(l,label(k,16,bold=True),label(str(len(a))+' mods',13,'#bcb1cb'),None,btn('Rename',self.rename) if k==self.m.s['current'] else btn('Delete',lambda k=k:self.delete_profile(k)),btn('Active' if k==self.m.s['current'] else 'Activate',lambda k=k:self.switch(k),'on' if k==self.m.s['current'] else ''))
+            for i in a: l.addWidget(label('     '+i+'   '+self.m.s['mods'][i]['version'],13,'#ceb5e2'))
+    def rename(self):
+        old=self.m.s['current']
+        k,ok=QInputDialog.getText(self,'Rename profile','Profile name',text=old)
+        if ok and k!=old:
+            check(k.strip() and k not in self.m.s['profiles'],'Choose a unique name.')
+            self.m.s['profiles'][k]=self.m.s['profiles'].pop(old)
+            self.switch(k)
+    def delete_profile(self,k):
+        if ask('Delete profile '+k+'? Installed mods will remain available.'):
+            del self.m.s['profiles'][k]
+            self.apply()
+    def duplicate(self):
+        k,ok=QInputDialog.getText(self,'Duplicate profile','Profile name')
+        if ok:
+            check(k.strip() and k not in self.m.s['profiles'],'Choose a unique name.')
+            self.m.s['profiles'][k]=self.m.active.copy()
+            self.switch(k)
+    def profile(self):
+        return {k:self.m.s['mods'][k]['version'] for k in self.m.active}
+    def party(self):
+        return {k:v for k,v in self.profile().items() if self.m.s['mods'][k]['scope']=='everyone'}
+    def export(self):
+        p=QFileDialog.getSaveFileName(self,'Share profile',str(ROOT/'profile.json'),'JSON (*.json)')[0]
+        if p: atomic(Path(p),json.dumps(dict(name=self.m.s['current'],mods=self.profile(),party=self.party()),indent=2).encode())
+    def loadprofile(self,compare_only):
+        p=QFileDialog.getOpenFileName(self,'Open profile',str(ROOT),'JSON (*.json)')[0]
+        if not p: return
+        v=json.loads(Path(p).read_bytes())
+        if compare_only:
+            diff=compare(self.party(),v['party'])
+            QMessageBox.information(self,'Managed mods • yours / theirs','\n'.join(diff) or 'Required versions match.')
+            return
+        missing=[k+' '+ver for k,ver in v['mods'].items() if self.m.s['mods'].get(k,{}).get('version')!=ver]
+        check(not missing,'Install these versions first:\n'+'\n'.join(missing))
+        k,ok=QInputDialog.getText(self,'Import','New profile name',text=str(v['name']))
+        if ok:
+            check(k.strip() and k not in self.m.s['profiles'],'Choose a unique name.')
+            self.m.s['profiles'][k]=list(v['mods'])
+            self.switch(k)
+    def settings(self):
+        l=self.list
+        l.addWidget(label('Game folder',18,bold=True))
+        t=label(self.m.s['game'] or 'Game not detected',13,'#bcb1cb')
+        t.setWordWrap(True)
+        l.addWidget(t)
+        row(l,btn('Choose folder',self.choose),btn('Install / repair BepInEx',self.repair),btn('Undo last change',self.undo),None)
+        l.addSpacing(14)
+        l.addWidget(label('BepInEx configuration',18,bold=True))
+        for p in sorted((self.m.game/'BepInEx/config').glob('*.cfg')):
+            row(l,label(p.name),None,btn('Edit',lambda p=p:self.edit(p)))
+        l.addWidget(label('Proton launch option   •   WINEDLLOVERRIDES="winhttp.dll=n,b" %command%',13,'#cbb6df'))
+    def choose(self):
+        check(not self.m.s['owned'],'Disable all managed mods before changing folders.')
+        p=QFileDialog.getExistingDirectory(self,'Chained Beasts',str(ROOT))
+        if p:
+            check((Path(p)/'ChainedBeasts.exe').exists(),'Invalid game folder')
+            self.m.s['game']=str(Path(p))
+            self.m.save()
+            self.draw()
+    def repair(self):
+        if ask('Add missing BepInEx files? Existing configurations will be preserved.'):
+            self.m.apply(extra=self.m.framework())
+            QMessageBox.information(self,'Loader','BepInEx files checked.')
+            self.draw()
+    def undo(self):
+        if ask('Restore the previous manager state and affected game files?'):
+            self.m.restore()
+            self.draw()
+    def edit(self,p):
+        d=QDialog(self)
+        d.setWindowTitle(p.name)
+        d.resize(680,500)
+        l=box(d,14,14)
+        editor=QPlainTextEdit(p.read_text('utf-8-sig'))
+        l.addWidget(editor)
+        row(l,None,btn('Cancel',d.reject),btn('Save',d.accept,'primary'))
+        if d.exec():
+            self.m.commit({p.relative_to(self.m.game).as_posix():self.m.blob(editor.toPlainText().encode())})
+            self.draw()
+
+if __name__=='__main__':
+    app=QApplication([])
+    app.setStyle('Fusion')
+    app.setStyleSheet(STYLE)
+    from PySide6.QtCore import QLockFile
+    lock=QLockFile(str(ROOT/'manager.lock'))
+    if not lock.tryLock(0):
+        QMessageBox.warning(None,'Chained Beasts','Manager already running or folder is read-only.')
+        sys.exit(1)
+    window=Window()
+    if '--preview' in sys.argv: window.setAttribute(Qt.WA_DontShowOnScreen)
+    window.show()
+    if '--preview' in sys.argv:
+        for page in ['Settings','Profiles','Library','Discover']: window.draw(page)
+        (ROOT/'.build').mkdir(exist_ok=True)
+        app.processEvents()
+        window.grab().scaledToWidth(900,Qt.SmoothTransformation).save(str(ROOT/'.build/preview.png'))
+    else: app.exec()
+    lock.unlock()
+
