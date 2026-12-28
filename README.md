@@ -1,6 +1,6 @@
-# Chained Beasts Mod Manager 0.1.0
+# Chained Beasts Mod Manager 0.1.1
 
-Open BeastManager.exe from the complete dist/BeastManager directory on a writable drive. Keep its data directory when upgrading. Back up that directory before rebuilding, since PyInstaller replaces the distribution folder. The supported game is Chained Beasts 1.2.0, Steam build 27542405, with BepInEx 6.0.0-be.794 IL2CPP. Close the game before making changes.
+Open BeastManager-0.1.1.exe from the complete dist/BeastManager-0.1.1 directory on a writable drive. Keep its data directory when upgrading. Back up that directory before rebuilding, since PyInstaller replaces the distribution folder. The supported game is Chained Beasts 1.2.0, Steam build 27542405, with BepInEx 6.0.0-be.794 IL2CPP. Close the game before making changes.
 
 ## First session
 
@@ -30,9 +30,12 @@ Example mod.json
   "version": "1.0.0",
   "scope": "everyone",
   "description": "Recall a thrown weapon.",
+  "configs": ["example.weapon-recall.cfg"],
   "requires": {}
 }
 ```
+
+The optional configs array lists generated .cfg filenames relative to BepInEx/config. For example, Couch Online declares chainedbeasts.couchonline.cfg. The plugin creates its own defaults on first launch. Close the game to edit the file via Configure on its card or Settings. Configs are shared between profiles and preserved on updates and removal. Keep personal settings out of ZIPs. Presets stores its loadouts as separate JSON managed in the game.
 
 Choose a permanent lowercase ID using letters, digits, dots and hyphens. Use three numeric version components. Set scope to local, host or everyone. The optional requires object maps mod IDs to exact versions. Install and enable dependencies first. Conflicts block deployment. Limit descriptions to 300 characters and package size to 160 MB compressed and under 600 MB expanded. Files must use simple relative paths. The format supports BepInEx plugins, without patchers or arbitrary root files.
 

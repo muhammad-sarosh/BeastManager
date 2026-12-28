@@ -4,7 +4,46 @@ from PySide6.QtGui import QPainter,QColor,QPolygon,QLinearGradient,QIcon,QPixmap
 from PySide6.QtCore import Qt,QPoint,QUrl,QThread,Signal
 import random
 
+from PySide6.QtWidgets import QMenu
+from PySide6.QtCore import QSize
+from PySide6.QtSvg import QSvgRenderer
+
+def glyph(key,color='#decde9',size=20):
+    paths={
+        'Library':'<path d="M3 4h4v16H3z M10 4v16 M14 5l4-1 4 15-4 1z"/>',
+        'Discover':'<circle cx="12" cy="12" r="9"/><path d="M16 8l-2.5 5.5L8 16l2.5-5.5z"/>',
+        'Profiles':'<circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1q0-5 7-5t7 5v1 M16 5q6 3 0 6 M18 14q4 1 4 6"/>',
+        'Settings':'<path d="M3 6h6m4 0h8M3 12h11m4 0h3M3 18h3m4 0h11"/><circle cx="11" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/>',
+        'down':'<path d="M6 9l6 6 6-6"/>',
+        'couch-online':'<path d="M5 11V7q0-3 3-3h8q3 0 3 3v4 M5 19v1m14-1v1 M5 18q-3 0-3-3v-3a2 2 0 0 1 4 0v2h12v-2a2 2 0 0 1 4 0v3q0 3-3 3z"/>',
+        'presets':'<path d="M3 7l9-5 9 5-9 5z M3 12l9 5 9-5 M3 17l9 5 9-5"/>',
+        'mod':'<path d="M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10"/>'
+    }
+    svg=f'<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="{color}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">{paths.get(key,paths["mod"])}</svg>'
+    pix=QPixmap(size*2,size*2)
+    pix.fill(Qt.transparent)
+    painter=QPainter(pix)
+    QSvgRenderer(svg.encode()).render(painter)
+    painter.end()
+    pix.setDevicePixelRatio(2)
+    return pix
+
+class ProfileButton(QPushButton):
+    def paintEvent(self,event):
+        super().paintEvent(event)
+        painter=QPainter(self)
+        painter.setPen(QColor('#f6f2fa'))
+        painter.drawText(self.rect().adjusted(14,0,-36,0),Qt.AlignLeft|Qt.AlignVCenter,self.fontMetrics().elidedText(self.accessibleName(),Qt.ElideRight,134))
+        painter.drawPixmap(self.width()-30,(self.height()-16)//2,glyph('down',size=16))
+        painter.end()
+
 STYLE="""
+QPushButton#profile {text-align:left;padding:9px 36px 9px 14px}
+QPushButton#profile::menu-indicator {image:none;width:0px}
+QMenu {background:#282533;border:1px solid #514661;padding:5px}
+QMenu::item {padding:9px 12px;border-radius:5px}
+QMenu::item:selected {background:#493958;color:#ffdcac}
+
 QWidget {background:#131219;color:#f6f2fa;font: 14px 'Segoe UI';}
 QFrame#rail {background:#1b1924;border-right:1px solid #302d3c}
 QLabel {background:transparent}
@@ -61,7 +100,11 @@ class Banner(QFrame):
         for a,b in [(0,'#342642'),(.53,'#673859'),(.8,'#ca6472'),(1,'#754064')]: g.setColorAt(a,c(b))
         p.setPen(Qt.NoPen)
         p.setBrush(g)
-        p.drawRoundedRect(self.rect(),14,14)
+        from PySide6.QtGui import QPainterPath
+        clip=QPainterPath()
+        clip.addRoundedRect(self.rect().toRectF(),14,14)
+        p.setClipPath(clip)
+        p.drawRect(self.rect())
         rng=random.Random(25)
         p.setBrush(c('#ffdbac'))
         for _ in range(65): p.drawEllipse(QPoint(rng.randrange(18,w-16),rng.randrange(8,h-12)),1,1)
@@ -71,18 +114,11 @@ class Banner(QFrame):
             p.drawEllipse(QPoint(x,86),r,r)
         for j,col in enumerate(['#994959','#653453','#422941','#291e35']):
             p.setBrush(c(col))
-            pts=[QPoint(9,h-6)]
+            pts=[QPoint(0,h)]
             for i in range(33):
                 y=90+j*23+rng.randrange(-28,23)+int(22*(1-abs(i-24)/8))
-                pts.append(QPoint(9+(w-18)*i//32,min(h-5,y+max(0,17-i)*7)))
-            p.drawPolygon(QPolygon(pts+[QPoint(w-9,h-5)]))
-        p.setBrush(c('#2b2038'))
-        for i in range(-4,5):
-            y=103-i*i*2
-            p.drawRect(x+i*21-4,y,9,62)
-            p.drawRect(x+i*21-6,y-4,13,6)
-        p.setPen(QPen(c('#2b2038'),10))
-        p.drawArc(x-90,43,180,96,180*16,180*16)
+                pts.append(QPoint(w*i//32,min(h,y+max(0,17-i)*7)))
+            p.drawPolygon(QPolygon(pts+[QPoint(w,h)]))
         p.end()
 
 class Worker(QThread):
@@ -112,7 +148,7 @@ class Window(QMainWindow):
     def background(self,fn,callback):
         self.busy=True
         self.centralWidget().setEnabled(False)
-        self.statusBar().showMessage('Contacting GitHub…')
+        self.setWindowTitle('Chained Beasts   /   Checking GitHub…')
         self.worker=Worker(fn)
         self.callback=callback
         self.worker.done.connect(self.finished)
@@ -121,7 +157,7 @@ class Window(QMainWindow):
         self.worker.wait()
         self.busy=False
         self.centralWidget().setEnabled(True)
-        self.statusBar().clearMessage()
+        self.setWindowTitle('Chained Beasts   /   Mod Manager')
         if error: QMessageBox.warning(self,'GitHub',error)
         else: self.run(lambda:self.callback(value))
     def closeEvent(self,e):
@@ -154,18 +190,29 @@ class Window(QMainWindow):
         a.addWidget(label('   M O D   M A N A G E R',11,'#c6b5d4',True))
         a.addSpacing(35)
         a.addWidget(label('   ACTIVE PROFILE',11,'#aba1ba',True))
-        combo=QComboBox()
-        combo.addItems(m.s['profiles'])
-        combo.setCurrentText(m.s['current'])
-        combo.textActivated.connect(lambda k:self.run(lambda:self.switch(k)))
+        combo=ProfileButton()
+        combo.setObjectName('profile')
+        combo.setFixedSize(188,42)
+        combo.setAccessibleName(m.s['current'])
+        combo.setToolTip(m.s['current'])
+        menu=QMenu(combo)
+        menu.setFixedWidth(188)
+        for name in m.s['profiles']:
+            action=menu.addAction(menu.fontMetrics().elidedText(name,Qt.ElideRight,142).replace('&','&&'))
+            action.triggered.connect(lambda checked=False,k=name:self.run(lambda:self.switch(k)) if k!=m.s['current'] else None)
+            if name==m.s['current']: menu.setDefaultAction(action)
+        combo.setMenu(menu)
         a.addWidget(combo)
         a.addSpacing(23)
-        for icon,k in zip(['◫','◇','♙','⚙'],['Library','Discover','Profiles','Settings']):
-            a.addWidget(btn(icon+'     '+k,lambda k=k:self.draw(k),'selected' if k==self.page else 'nav'))
+        for k in ['Library','Discover','Profiles','Settings']:
+            nav=btn('   '+k,lambda k=k:self.draw(k),'selected' if k==self.page else 'nav')
+            nav.setIcon(QIcon(glyph(k)))
+            nav.setIconSize(QSize(20,20))
+            a.addWidget(nav)
         a.addStretch()
         ok=(m.game/'ChainedBeasts.exe').exists()
         a.addWidget(label('  ●   '+('Game detected' if ok else 'Select game folder'),13,'#8ee0bc' if ok else '#ffc781'))
-        a.addWidget(label('  Manager   0.1.0',12,'#a69db6'))
+        a.addWidget(label('  Manager   0.1.1',12,'#a69db6'))
         main=QWidget()
         h.addWidget(main,1)
         l=box(main,32,28,20)
@@ -177,7 +224,10 @@ class Window(QMainWindow):
             b.addWidget(label('S T E A M     /     '+m.s['current'].upper(),11,'#ffdbab',True))
             b.addWidget(label('Chained Beasts',30,bold=True))
             b.addSpacing(8)
-            row(b,btn('▶   Launch modded',lambda:self.launch(True),'primary'),btn('Play vanilla',lambda:self.launch(False)),None)
+            launch=btn('Launch modded',lambda:self.launch(True),'primary')
+            vanilla=btn('Play vanilla',lambda:self.launch(False))
+            for control in (launch,vanilla): control.setFixedSize(166,44)
+            row(b,launch,vanilla,None)
             l.addWidget(banner)
             search=QLineEdit()
             search.setPlaceholderText('Search mods…')
@@ -207,7 +257,8 @@ class Window(QMainWindow):
         cat=self.catalog.get(k)
         installed=k in self.m.s['mods']
         update=installed and cat and tuple(map(int,cat['version'].split('.')))>tuple(map(int,self.m.s['mods'][k]['version'].split('.')))
-        badge=label({'presets':'◈','couch-online':'∞'}.get(k,'✧'),32)
+        badge=label('')
+        badge.setPixmap(glyph(k,'#ffa994' if k=='couch-online' else '#edbfff',28))
         badge.setAlignment(Qt.AlignCenter)
         badge.setFixedSize(55,55)
         badge.setStyleSheet(badge.styleSheet()+(';background:#443354;color:#edbfff;' if k!='couch-online' else ';background:#503143;color:#ffa994;')+'border-radius:12px')
@@ -218,13 +269,20 @@ class Window(QMainWindow):
         sub=label(v.get('description',k),13,'#c3bbcf')
         sub.setWordWrap(True)
         col.addWidget(sub)
+        record=self.m.s['mods'].get(k,v)
+        configs=record.get('configs',self.catalog.get(k,{}).get('configs',[]))
+        if installed or k in self.external:
+            for cfg in configs:
+                path=self.m.path('BepInEx/config/'+safe(cfg))
+                if path.is_file():
+                    r.addWidget(btn('Configure' if len(configs)==1 else cfg,lambda p=path:self.edit(p)))
         if update: r.addWidget(btn('Update',lambda:self.install(cat)))
         if k in self.external: r.addWidget(btn('Manage',lambda:self.install(v)))
         elif not installed: r.addWidget(btn('Install',lambda:self.install(v),'primary'))
         else:
             r.addWidget(btn('✓  Enabled' if active else 'Disabled',lambda:self.toggle(k),'on' if active else ''))
             r.addWidget(btn('Remove',lambda:self.remove(k)))
-        l.addWidget(label({'local':'Local only','everyone':'All players need this version','host':'Host only'}[v['scope']]+('    ·    Found in game folder' if k in self.external else ''),12,'#ccabdF'))
+        l.addWidget(label({'local':'Local only','everyone':'All players need this version','host':'Host only'}[v['scope']]+('    ·    Enabled outside manager' if k in self.external else ''),12,'#ccabdF'))
         self.list.addWidget(frame)
         return frame
     def apply(self):
@@ -254,7 +312,10 @@ class Window(QMainWindow):
         k=v['id']
         old=self.m.s['mods'].get(k)
 
-        if ask(('Replace across all profiles' if old else 'Manage and enable')+' '+v['name']+' '+v['version']+'?\n\n'+str(len(files))+' plugin files. Only use trusted mods. They run with your account permissions.'):
+        prompt=('Replace across all profiles' if old else 'Install and enable')+' '+v['name']+' '+v['version']+'?\n\nOnly install trusted mods. They run with your account permissions.'
+        if k in self.external and expected and self.disk(v).read_bytes()==b:
+            prompt=v['name']+' is already enabled. Add it to this profile so you can disable, update or remove it here?'
+        if ask(prompt):
             self.m.add(b,expected)
             if not old: self.m.active.append(k)
             self.apply()
@@ -354,10 +415,18 @@ class Window(QMainWindow):
             row(l,label(p.name),None,btn('Edit',lambda p=p:self.edit(p)))
         l.addWidget(label('Proton launch option   •   WINEDLLOVERRIDES="winhttp.dll=n,b" %command%',13,'#cbb6df'))
     def choose(self):
-        check(not self.m.s['owned'],'Disable all managed mods before changing folders.')
+
         p=QFileDialog.getExistingDirectory(self,'Chained Beasts',str(ROOT))
         if p:
             check((Path(p)/'ChainedBeasts.exe').exists(),'Invalid game folder')
+            if Path(p).resolve()==self.m.game.resolve(): return
+            if self.m.s['owned']:
+                if not ask('Disable all managed mods in the current game folder and switch folders? Your existing profiles and configs will be kept. The new folder will start with an empty profile.'): return
+                name='New installation'
+                while name in self.m.s['profiles']: name+=' +'
+                self.m.s['profiles'][name]=[]
+                self.m.s['current']=name
+                self.m.apply()
             self.m.s['game']=str(Path(p))
             self.m.save()
             self.draw()
@@ -391,6 +460,7 @@ if __name__=='__main__':
     if not lock.tryLock(0):
         QMessageBox.warning(None,'Chained Beasts','Manager already running or folder is read-only.')
         sys.exit(1)
+    app.setWindowIcon(QIcon(glyph('presets','#ffbd74',48)))
     window=Window()
     if '--preview' in sys.argv: window.setAttribute(Qt.WA_DontShowOnScreen)
     window.show()
@@ -401,4 +471,3 @@ if __name__=='__main__':
         window.grab().scaledToWidth(900,Qt.SmoothTransformation).save(str(ROOT/'.build/preview.png'))
     else: app.exec()
     lock.unlock()
-

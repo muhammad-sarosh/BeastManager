@@ -49,6 +49,8 @@ def validate(m):
           m['scope'] in ('everyone','local','host'),'Invalid mod metadata')
     for k,v in m.get('requires',{}).items():
         check(re.fullmatch(ID,k) and re.fullmatch(VER,v),'Invalid dependency')
+    configs=m.get('configs',[])
+    check(isinstance(configs,list) and all(isinstance(c,str) and safe(c).endswith('.cfg') and '/' not in c for c in configs),'Expected config filenames ending in .cfg')
     return m
 
 def unpack(raw, expected=None):
@@ -206,4 +208,3 @@ class Manager:
                     check(sha(p.read_bytes())==sha(z.read(n)),'Framework conflict: '+n)
                 else: changes[n]=self.blob(z.read(n))
         return changes
-

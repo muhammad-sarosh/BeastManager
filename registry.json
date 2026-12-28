@@ -3,7 +3,7 @@
     "format":1,"gameBuild":27542405,"id":"couch-online","name":"Couch Online","version":"0.2.5","scope":"everyone",
     "description":"Bring local players into a shared online party of four.",
     "repo":"muhammad-sarosh/Chained-Beasts-Couch-Online-Mod","asset":"CouchOnline-{version}.zip",
-    "dll":"ChainedBeasts.CouchOnline.dll","requires":{}
+    "configs":["chainedbeasts.couchonline.cfg"],"dll":"ChainedBeasts.CouchOnline.dll","requires":{}
   },
   {
     "format":1,"gameBuild":27542405,"id":"presets","name":"Loadout Presets","version":"1.3.1","scope":"local",
@@ -12,4 +12,3 @@
     "dll":"ChainedBeasts.Presets.dll","requires":{}
   }
 ]
-
