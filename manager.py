@@ -131,7 +131,7 @@ class Worker(QThread):
 class Window(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle('Chained Beasts   /   Mod Manager')
+        self.setWindowTitle('BeastManager — Chained Beasts')
         self.resize(1140,740)
         self.setMinimumSize(970,650)
         self.page='Library'
@@ -147,7 +147,7 @@ class Window(QMainWindow):
     def background(self,fn,callback,automatic=False):
         self.busy=True
         if not automatic: self.centralWidget().setEnabled(False)
-        self.setWindowTitle('Chained Beasts   /   Checking releases…')
+        self.setWindowTitle('BeastManager — Checking releases…')
         self.worker=Worker(fn)
         self.callback=callback
         self.worker.done.connect(self.finished)
@@ -156,7 +156,7 @@ class Window(QMainWindow):
         self.worker.wait()
         self.busy=False
         self.centralWidget().setEnabled(True)
-        self.setWindowTitle('Chained Beasts   /   Mod Manager')
+        self.setWindowTitle('BeastManager — Chained Beasts')
         if error: QMessageBox.warning(self,'Updates',error)
         else: self.run(lambda:self.callback(value))
     def closeEvent(self,e):
@@ -174,8 +174,8 @@ class Window(QMainWindow):
         rail.setFixedWidth(224)
         h.addWidget(rail)
         a=box(rail,18,28,6)
-        a.addWidget(label('  CHAINED BEASTS',18,'#ffc781',True))
-        a.addWidget(label('   M O D   M A N A G E R',11,'#c6b5d4',True))
+        a.addWidget(label('  BEASTMANAGER',18,'#ffc781',True))
+        a.addWidget(label('   C H A I N E D   B E A S T S',11,'#c6b5d4',True))
         a.addSpacing(35)
         a.addWidget(label('   ACTIVE PROFILE',11,'#aba1ba',True))
         combo=ProfileButton()
@@ -200,7 +200,7 @@ class Window(QMainWindow):
         a.addStretch()
         ok=(m.game/'ChainedBeasts.exe').exists()
         a.addWidget(label('  ●   '+('Game detected' if ok else 'Select game folder'),13,'#8ee0bc' if ok else '#ffc781'))
-        a.addWidget(label('  Manager   0.2.1',12,'#a69db6'))
+        a.addWidget(label('  BeastManager v0.2.2',12,'#a69db6'))
         main=QWidget()
         h.addWidget(main,1)
         l=box(main,32,28,20)
