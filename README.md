@@ -1,6 +1,6 @@
-# Chained Beasts Mod Manager 0.1.1
+# Chained Beasts Mod Manager 0.1.2
 
-Open BeastManager-0.1.1.exe from the complete dist/BeastManager-0.1.1 directory on a writable drive. Keep its data directory when upgrading. Back up that directory before rebuilding, since PyInstaller replaces the distribution folder. The supported game is Chained Beasts 1.2.0, Steam build 27542405, with BepInEx 6.0.0-be.794 IL2CPP. Close the game before making changes.
+Open BeastManager-0.1.2.exe from the complete dist/BeastManager-0.1.2 directory on a writable drive. Keep its data directory when upgrading. Back up that directory before rebuilding, since PyInstaller replaces the distribution folder. The supported game is Chained Beasts 1.2.0, Steam build 27542405, with BepInEx 6.0.0-be.794 IL2CPP. Close the game before making changes.
 
 ## First session
 

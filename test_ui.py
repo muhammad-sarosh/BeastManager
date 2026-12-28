@@ -16,6 +16,18 @@ assert button.menu().width()==button.width()
 assert w.findChild(ui.QFrame,'rail').height()==w.centralWidget().height()
 sizes=[b.size() for b in w.findChildren(ui.QPushButton) if b.text() in ('Launch modded','Play vanilla')]
 assert len(sizes)==2 and sizes[0]==sizes[1]
+ui.window=w
+for platform in ('win32','linux'):
+    with patch.object(ui.sys,'platform',platform):
+        w.draw('Settings')
+    fields=[f for f in w.centralWidget().findChildren(ui.QLineEdit) if f.accessibleName()=='Proton launch options']
+    assert len(fields)==int(platform=='linux')
+    if fields:
+        assert fields[0].isReadOnly()
+        copy=next(b for b in w.centralWidget().findChildren(ui.QPushButton) if b.text()=='Copy')
+        with patch.object(ui,'QApplication') as qt:
+            copy.click()
+            qt.clipboard().setText.assert_called_once_with('WINEDLLOVERRIDES="winhttp.dll=n,b" %command%')
 with tempfile.TemporaryDirectory(dir=ui.ROOT/'.build') as temp:
     p=Path(temp)
     (p/'doorstop_config.ini').touch()

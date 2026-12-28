@@ -212,7 +212,7 @@ class Window(QMainWindow):
         a.addStretch()
         ok=(m.game/'ChainedBeasts.exe').exists()
         a.addWidget(label('  ●   '+('Game detected' if ok else 'Select game folder'),13,'#8ee0bc' if ok else '#ffc781'))
-        a.addWidget(label('  Manager   0.1.1',12,'#a69db6'))
+        a.addWidget(label('  Manager   0.1.2',12,'#a69db6'))
         main=QWidget()
         h.addWidget(main,1)
         l=box(main,32,28,20)
@@ -413,7 +413,15 @@ class Window(QMainWindow):
         l.addWidget(label('BepInEx configuration',18,bold=True))
         for p in sorted((self.m.game/'BepInEx/config').glob('*.cfg')):
             row(l,label(p.name),None,btn('Edit',lambda p=p:self.edit(p)))
-        l.addWidget(label('Proton launch option   •   WINEDLLOVERRIDES="winhttp.dll=n,b" %command%',13,'#cbb6df'))
+        if sys.platform.startswith('linux'):
+            l.addSpacing(14)
+            l.addWidget(label('Steam Play / Proton',18,bold=True))
+            l.addWidget(label('In Steam, open Chained Beasts → Properties → General → Launch Options.',13,'#c3bbcf'))
+            option=QLineEdit('WINEDLLOVERRIDES="winhttp.dll=n,b" %command%')
+            option.setReadOnly(True)
+            option.setAccessibleName('Proton launch options')
+            copy=btn('Copy',lambda:QApplication.clipboard().setText(option.text()))
+            row(l,option,copy)
     def choose(self):
 
         p=QFileDialog.getExistingDirectory(self,'Chained Beasts',str(ROOT))
