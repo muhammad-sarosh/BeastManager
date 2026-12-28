@@ -143,7 +143,7 @@ def latest(m):
         key=os.getenv('NEXUS_API_KEY')
         check(key,'Set NEXUS_API_KEY for version checks or visit the mod page')
         info=json.loads(download(f"https://api.nexusmods.com/v1/games/{u['game']}/mods/{u['modId']}.json",2_000_000,
-            {'apikey':key,'Application-Name':'Chained Beasts Mod Manager','Application-Version':'0.2.2'}))
+            {'apikey':key,'Application-Name':'Chained Beasts Mod Manager','Application-Version':'0.2.3'}))
         v=info['version']
     else:
         github=p=='github'

@@ -1,6 +1,12 @@
-# BeastManager v0.2.2 for Chained Beasts
+<img src="assets/beastmanager.png" width="88" alt="BeastManager">
 
-Open BeastManager-0.2.2.exe from the complete dist/BeastManager-0.2.2 directory on a writable drive. To upgrade from 0.2.1, close BeastManager and copy the previous data folder beside the new executable. Back up that directory before rebuilding, since PyInstaller replaces the distribution folder. The supported game is Chained Beasts 1.2.0, Steam build 27542405, with BepInEx 6.0.0-be.794 IL2CPP. Close the game before making changes.
+# BeastManager for Chained Beasts
+
+[Download BeastManager for Windows](https://github.com/muhammad-sarosh/BeastManager/releases/latest) and check the release notes for the supported Chained Beasts build and bundled BepInEx loader.
+
+Extract the complete Windows ZIP to a writable folder outside the game directory. Run the BeastManager executable from that folder. Close the game before changing mods.
+
+**Upgrading?** Close BeastManager, back up its `data` folder and copy that folder beside the new executable before launching it. Keep a backup outside the build directory if you build from source.
 
 ## First session
 
@@ -19,21 +25,7 @@ Duplicate a profile, rename it and toggle mods in Library. Export shares JSON wi
 
 Use a ZIP with mod.json at the root and your files inside BepInEx/plugins/. Prefer a unique folder like BepInEx/plugins/example.weapon-recall/ containing your DLL, resources and libraries. The plugin can handle UI, cosmetics, gameplay or networking. The manager deploys plugin files only. Never include a loader, save, executable installer or game replacements. Uninstall removes only tracked plugin files. Keep generated user data in BepInEx/config.
 
-Example mod.json
-
-```json
-{
-  "format": 1,
-  "gameBuild": 27542405,
-  "id": "example.weapon-recall",
-  "name": "Weapon Recall",
-  "version": "1.0.0",
-  "scope": "everyone",
-  "description": "Recall a thrown weapon.",
-  "configs": ["example.weapon-recall.cfg"],
-  "requires": {}
-}
-```
+In `mod.json`, include a stable `id`, display `name`, mod `version` and multiplayer `scope`. Set `format` and `gameBuild` to the numeric values in the corresponding BeastManager release notes. You can also include a short `description`, `configs`, `requires` and an `updates` source.
 
 The optional configs array lists generated .cfg filenames relative to BepInEx/config. For example, Couch Online declares chainedbeasts.couchonline.cfg. The plugin creates its own defaults on first launch. Close the game to edit the file via Configure on its card or Settings. Configs are shared between profiles and preserved on updates and removal. Keep personal settings out of ZIPs. Presets stores its loadouts as separate JSON managed in the game.
 
@@ -58,14 +50,14 @@ Offline packages omit updates. To replace any mod manually, import another trust
 {"provider":"nexus","game":"example","modId":12}
 ```
 
-Use public GitHub releases or GitLab.com release links with a matching asset name. Tag releases 1.2.3 or v1.2.3. For custom feeds return a JSON object with version, download (HTTPS ZIP URL) and sha256 (64 hexadecimal digits). Nexus checks use the optional NEXUS_API_KEY environment variable. The Nexus button opens the website for manual download and ZIP import. No protocol association is registered.
+Use public GitHub releases or GitLab.com release links with a matching asset name. Use the mod version as the release tag, optionally prefixed with `v`. For custom feeds return a JSON object with version, download (HTTPS ZIP URL) and sha256 (64 hexadecimal digits). Nexus checks use the optional NEXUS_API_KEY environment variable. The Nexus button opens the website for manual download and ZIP import. No protocol association is registered.
 
 Startup checks contact the configured providers by default. Toggle this in Settings. Check updates also reports provider errors. Confirm downloads individually or use Update all for multiple direct downloads. Full ZIPs are downloaded. The manager verifies the expected ID, version and update source, and checks the SHA-256 digest where provided. Version upgrades apply to every profile. Changes of update source require manual import.
 
 ## Development
 
-Build.ps1 uses Python 3.14, a project-local virtual environment, PySide6 Essentials and PyInstaller. Provide loader.zip and loader.sha256 in the project root. To prepare those files from a trusted compatible standalone ZIP with a Payload directory run python bundle.py . path-to-standalone.zip. Build.ps1 excludes plugin packages from the portable distribution.
+Build.ps1 uses Python, a project-local virtual environment, Qt for Python and PyInstaller. Provide loader.zip and loader.sha256 in the project root. To prepare those files from a trusted compatible standalone ZIP with a Payload directory run python bundle.py . path-to-standalone.zip. Build.ps1 excludes plugin packages from the portable distribution.
 
 Run python -B test_manager.py after bundling with the supported game installed. Tests copy two files from the detected game into a disposable folder and exercise deployment there. Run manager.py --preview for a hidden UI smoke test.
 
-Linux is experimental. Copy the source, loader.zip and loader.sha256 together, install PySide6 Essentials and run python3 manager.py. Use the Windows game in Proton with Steam launch options WINEDLLOVERRIDES="winhttp.dll=n,b" %command%. No Linux binary is included.
+Linux is experimental. Copy the source, loader.zip and loader.sha256 together, install Qt for Python and run python manager.py. Use the Windows game in Proton with Steam launch options WINEDLLOVERRIDES="winhttp.dll=n,b" %command%. No Linux binary is included.

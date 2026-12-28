@@ -8,6 +8,9 @@ from PySide6.QtWidgets import QMenu
 from PySide6.QtCore import QSize
 from PySide6.QtSvg import QSvgRenderer
 
+def brand_icon():
+    return QIcon(str(Path(__file__).resolve().parent/'assets'/'beastmanager.ico'))
+
 def glyph(key,color='#decde9',size=20):
     paths={
         'Library':'<path d="M3 4h4v16H3z M10 4v16 M14 5l4-1 4 15-4 1z"/>',
@@ -200,7 +203,7 @@ class Window(QMainWindow):
         a.addStretch()
         ok=(m.game/'ChainedBeasts.exe').exists()
         a.addWidget(label('  ●   '+('Game detected' if ok else 'Select game folder'),13,'#8ee0bc' if ok else '#ffc781'))
-        a.addWidget(label('  BeastManager v0.2.2',12,'#a69db6'))
+        a.addWidget(label('  BeastManager v0.2.3',12,'#a69db6'))
         main=QWidget()
         h.addWidget(main,1)
         l=box(main,32,28,20)
@@ -549,7 +552,11 @@ class Window(QMainWindow):
             self.draw()
 
 if __name__=='__main__':
+    if sys.platform=='win32':
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('BeastManager.ChainedBeasts')
     app=QApplication([])
+    app.setApplicationName('BeastManager')
     app.setStyle('Fusion')
     app.setStyleSheet(STYLE)
     from PySide6.QtCore import QLockFile
@@ -557,7 +564,7 @@ if __name__=='__main__':
     if not lock.tryLock(0):
         QMessageBox.warning(None,'Chained Beasts','Manager already running or folder is read-only.')
         sys.exit(1)
-    app.setWindowIcon(QIcon(glyph('layers','#ffbd74',48)))
+    app.setWindowIcon(brand_icon())
     window=Window()
     if '--preview' in sys.argv: window.setAttribute(Qt.WA_DontShowOnScreen)
     window.show()
