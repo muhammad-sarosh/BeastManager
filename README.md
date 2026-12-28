@@ -1,5 +1,3 @@
-<img src="assets/beastmanager.png" width="88" alt="BeastManager">
-
 # BeastManager for Chained Beasts
 
 [Download BeastManager for Windows](https://github.com/muhammad-sarosh/BeastManager/releases/latest) and check the release notes for the supported Chained Beasts build and bundled BepInEx loader.
