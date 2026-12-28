@@ -50,3 +50,52 @@ with tempfile.TemporaryDirectory(dir=ui.ROOT/'.build') as temp:
         w.m.apply.assert_called_once()
         assert w.m.s['profiles']['Default']==['a'] and not w.m.s['profiles'][w.m.s['current']]
 print('UI geometry, Steam URLs, folder change and config checks passed')
+# Exercise real deployment in a disposable folder, bypassing only the game build check.
+with tempfile.TemporaryDirectory(dir=ui.ROOT/'.build') as temp:
+    root=Path(temp)
+    state=root/'data'
+    create=ui.Manager
+    m=create(state)
+    m.s['game']=str(root)
+    m.save()
+    for file in ('BepInEx/core/BepInEx.Core.dll','doorstop_config.ini'):
+        ui.atomic(root/file,b'enabled = true')
+    package=root/'mod.zip'
+    plugin='BepInEx/plugins/demo.dll'
+    def write_package(ver,updates=None):
+        meta=dict(format=1,id='demo',name='Demo',gameBuild=27542405,scope='local',version=ver)
+        if updates: meta['updates']=updates
+        with ui.zipfile.ZipFile(package,'w') as z:
+            z.writestr('mod.json',ui.json.dumps(meta))
+            z.writestr(plugin,ver)
+    with patch.object(create,'guard'),patch.object(ui,'Manager',side_effect=lambda:create(state)),patch.object(ui,'ask',return_value=True) as ask:
+        w.draw('Profiles')
+        write_package('1.0.0')
+        w.import_zip(package)
+        with patch.object(ui.QInputDialog,'getText',return_value=('Solo',True)):
+            w.duplicate()
+        assert w.m.s['current']=='Solo'
+        w.toggle('demo')
+        assert not (root/plugin).exists()
+        assert all(b.text()!='Active' for b in w.centralWidget().findChildren(ui.QPushButton))
+        next(b for b in w.centralWidget().findChildren(ui.QPushButton) if b.text()=='Activate').click()
+        assert w.m.s['current']=='Default' and (root/plugin).exists()
+        with patch.object(ui.QInputDialog,'getText',return_value=('Party',True)):
+            w.rename()
+        assert w.m.s['current']=='Party'
+        write_package('1.1.0')
+        w.import_zip(package)
+        assert (root/plugin).read_bytes()==b'1.1.0'
+        nexus=dict(provider='nexus',game='example',modId=12)
+        write_package('1.2.0',nexus)
+        w.import_zip(package)
+        assert 'source will change' in ask.call_args.args[0]
+        assert (root/plugin).read_bytes()==b'1.2.0'
+        assert ui.source(w.m.s['mods']['demo'])==nexus
+        assert w.m.s['profiles']=={'Solo':[],'Party':['demo']}
+        profile=root/'party.json'
+        profile.write_text(ui.json.dumps(dict(name='Shared',mods=w.profile())))
+        with patch.object(ui.QFileDialog,'getOpenFileName',return_value=(str(profile),'')),patch.object(ui.QInputDialog,'getText',return_value=('Shared',True)):
+            w.loadprofile(False)
+        assert w.m.s['current']=='Shared'
+print('Profile actions, local updates and Nexus source adoption passed')

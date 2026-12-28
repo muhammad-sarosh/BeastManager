@@ -200,7 +200,7 @@ class Window(QMainWindow):
         a.addStretch()
         ok=(m.game/'ChainedBeasts.exe').exists()
         a.addWidget(label('  ●   '+('Game detected' if ok else 'Select game folder'),13,'#8ee0bc' if ok else '#ffc781'))
-        a.addWidget(label('  Manager   0.2.0',12,'#a69db6'))
+        a.addWidget(label('  Manager   0.2.1',12,'#a69db6'))
         main=QWidget()
         h.addWidget(main,1)
         l=box(main,32,28,20)
@@ -294,6 +294,10 @@ class Window(QMainWindow):
         action='Replace across all profiles' if old else ('Manage existing installation' if same else 'Install and enable')
         origin=homepage(source(v)) or 'Local ZIP'
         prompt=f"{action} — {v['name']} {v['version']}?\n\nUpdates: {origin}\n\nOnly install trusted plugins. They run with your account permissions."
+        if old:
+            before,after=version(old['version']),version(v['version'])
+            action='Update' if after>before else ('Downgrade' if after<before else 'Replace')
+            prompt=f"{action} {v['name']} across all profiles?\\n\\n{old['version']} → {v['version']}\\nUpdates: {origin}\\n\\nOnly import trusted packages."
         if old and source(old)!=source(v): prompt+='\n\nThe update source will change.'
         if ask(prompt):
             self.m.add(b)
@@ -365,16 +369,67 @@ class Window(QMainWindow):
                 if k in a: a.remove(k)
             del self.m.s['mods'][k]
             self.apply()
+    def switch(self,k):
+        check(k in self.m.s['profiles'],'Unknown profile')
+        if k==self.m.s['current']: return
+        self.m.s['current']=k
+        self.apply()
+
+    def panel(self):
+        frame=QFrame()
+        frame.setObjectName('card')
+        self.list.addWidget(frame)
+        return box(frame,18,14,11)
+
+    def divider(self,l):
+        line=QFrame()
+        line.setFixedHeight(1)
+        line.setStyleSheet('background:#393444')
+        l.addWidget(line)
+
+    def emblem(self,mod=None,size=32):
+        image=QPixmap()
+        if mod and mod.get('iconHash'):
+            image.loadFromData(self.m.read(mod['iconHash']),'PNG')
+        icon=label('')
+        icon.setFixedSize(size,size)
+        icon.setAlignment(Qt.AlignCenter)
+        icon.setStyleSheet('background:#373044;border-radius:7px')
+        icon.setPixmap(glyph('mod' if mod else 'Settings',size=size-12) if image.isNull()
+                       else image.scaled(size-8,size-8,Qt.KeepAspectRatio,Qt.SmoothTransformation))
+        return icon
+
     def profiles(self):
         l=self.list
-        l.addWidget(label('Mod profiles',21,bold=True))
-        t=label('Profiles share installed versions and settings. Manage existing plugins before sharing. Unmanaged files stay active.',14,'#c3bbcf')
+        row(l,btn('Duplicate active',self.duplicate),btn('Export',self.export),
+            btn('Import profile',lambda:self.loadprofile(False)),btn('Compare party',lambda:self.loadprofile(True)),None)
+        t=label('Profiles share installed versions and settings. Unmanaged plugins stay active.',14,'#c3bbcf')
         t.setWordWrap(True)
         l.addWidget(t)
-        row(l,btn('Duplicate active',self.duplicate),btn('Export',self.export),btn('Import',lambda:self.loadprofile(False)),btn('Compare party',lambda:self.loadprofile(True)),None)
         for k,a in self.m.s['profiles'].items():
-            row(l,label(k,16,bold=True),label(str(len(a))+' mods',13,'#bcb1cb'),None,btn('Rename',self.rename) if k==self.m.s['current'] else btn('Delete',lambda k=k:self.delete_profile(k)),btn('Active' if k==self.m.s['current'] else 'Activate',lambda k=k:self.switch(k),'on' if k==self.m.s['current'] else ''))
-            for i in a: l.addWidget(label('     '+i+'   '+self.m.s['mods'][i]['version'],13,'#ceb5e2'))
+            panel=self.panel()
+            current=k==self.m.s['current']
+            header=row(panel,label(k,18,bold=True))
+            if current:
+                status=label('Active',13,'#8ae5bd',True)
+                status.setStyleSheet(status.styleSheet()+';background:#243933;border-radius:9px;padding:4px 10px')
+                header.addWidget(status)
+            header.addStretch()
+            header.addWidget(label(f"{len(a)} mod"+('' if len(a)==1 else 's'),14,'#c3bbcf'))
+            if current:
+                header.addWidget(btn('Rename',self.rename))
+            else:
+                header.addWidget(btn('Delete',lambda k=k:self.delete_profile(k)))
+                header.addWidget(btn('Activate',lambda k=k:self.switch(k),'primary'))
+            if not a:
+                self.divider(panel)
+                panel.addWidget(label('No mods enabled',14,'#bcb1cb'))
+            for i in a:
+                v=self.m.s['mods'][i]
+                self.divider(panel)
+                row(panel,self.emblem(v),label(v['name'],15,bold=True),None,
+                    label('v'+v['version'],14,'#d3bfdc'))
+
     def rename(self):
         old=self.m.s['current']
         k,ok=QInputDialog.getText(self,'Rename profile','Profile name',text=old)
@@ -429,8 +484,24 @@ class Window(QMainWindow):
         row(l,btn('Choose folder',self.choose),btn('Install / repair BepInEx',self.repair),btn('Undo last change',self.undo),None)
         l.addSpacing(14)
         l.addWidget(label('BepInEx configuration',18,bold=True))
-        for p in sorted((self.m.game/'BepInEx/config').glob('*.cfg')):
-            row(l,label(p.name),None,btn('Edit',lambda p=p:self.edit(p)))
+        owners={name.lower():v for v in self.m.s['mods'].values() for name in v.get('configs',[])}
+        files=sorted((self.m.game/'BepInEx/config').glob('*.cfg'))
+        if not files:
+            l.addWidget(label('Launch the game with mods enabled to generate configuration files.',14,'#bcb1cb'))
+        for p in files:
+            owner=owners.get(p.name.lower())
+            title=owner['name'] if owner else ('BepInEx' if p.name.lower()=='bepinex.cfg' else p.stem)
+            panel=self.panel()
+            line=row(panel,self.emblem(owner,42))
+            details=QVBoxLayout()
+            details.setSpacing(3)
+            details.addWidget(label(title,16,bold=True))
+            details.addWidget(label(p.name,14,'#c3bbcf'))
+            line.addLayout(details,1)
+            edit=btn('Edit',lambda p=p:self.edit(p))
+            edit.setAccessibleName('Edit '+p.name)
+            edit.setFixedWidth(78)
+            line.addWidget(edit)
         if sys.platform.startswith('linux'):
             l.addSpacing(14)
             l.addWidget(label('Steam Play / Proton',18,bold=True))
