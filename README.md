@@ -2,6 +2,8 @@
 
 [Download BeastManager for Windows](https://github.com/muhammad-sarosh/BeastManager/releases/latest) and check the release notes for the supported Chained Beasts build and bundled BepInEx loader.
 
+![BeastManager Library with Loadout Presets and Couch Online enabled](assets/library.png)
+
 Extract the complete Windows ZIP to a writable folder outside the game directory. Run the BeastManager executable from that folder. Close the game before changing mods.
 
 **Upgrading?** Close BeastManager, back up its `data` folder and copy that folder beside the new executable before launching it. Keep a backup outside the build directory if you build from source.

@@ -16,4 +16,4 @@ if ($LASTEXITCODE) {throw 'Bundle failed'}
 if ($LASTEXITCODE) {throw 'Build failed'}
 Copy-Item loader.zip,loader.sha256,README.md dist/BeastManager-0.2.4/
 New-Item -ItemType Directory -Force dist/BeastManager-0.2.4/assets | Out-Null
-Copy-Item assets/beastmanager.png dist/BeastManager-0.2.4/assets/
+Copy-Item assets/beastmanager.png,assets/library.png dist/BeastManager-0.2.4/assets/
