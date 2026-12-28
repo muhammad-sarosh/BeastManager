@@ -4,7 +4,7 @@ from urllib.request import urlopen
 
 ROOT = Path(sys.executable if getattr(sys,'frozen',False) else __file__).resolve().parent
 DATA = ROOT/'data'
-REG = json.loads((Path(__file__).parent/'registry.json').read_text('utf-8-sig'))
+
 PL = 'BepInEx/plugins/'
 VER = r'\d+\.\d+\.\d+'
 ID = r'[a-z0-9][a-z0-9.-]{0,70}'
@@ -70,35 +70,111 @@ def unpack(raw, expected=None):
         if 'mod.json' in z.namelist():
             m=validate(json.loads(z.read('mod.json')))
             check(isinstance(m.get('description',''),str) and len(m.get('description',''))<=300,'Invalid description')
-        else:
-            check(expected and expected.get('dll') and expected['id'] in ('couch-online','presets'),'A root mod.json is required.')
-            item=next((r for r in REG if r.get('dll') and set(files)=={PL+r['dll']}),None)
-            check(item,'Include a root mod.json for third-party plugins.')
-            check(expected['version']==item['version'],'New releases must include mod.json')
-            m=dict(item)
-            m['version']=expected['version']
+        else: raise ValueError('A root mod.json is required')
+        source(m)
+        m.pop('iconHash',None)
+        if 'icon.png' in z.namelist():
+            icon=z.read('icon.png')
+            check(len(icon)<=2_000_000 and icon.startswith(b'\x89PNG\r\n\x1a\n') and
+                  all(0<int.from_bytes(icon[i:i+4],'big')<=1024 for i in (16,20)),'Invalid or oversized PNG')
+            m['iconHash']=sha(icon)
         if expected:
             check((expected['id'],expected['version'])==(m['id'],m['version']),'Unexpected package identity')
         check(m.get('gameBuild')==27542405 and m.get('format')==1,'Requires format 1 for build 27542405')
         return m,files
 
-def download(url):
-    check(url.startswith('https://'),'HTTPS required')
-    with urlopen(url,timeout=25) as r:
-        raw=r.read(160_000_001)
-        check(len(raw)<=160_000_000,'Download too large')
+from urllib.parse import urlsplit, quote
+from urllib.request import Request, build_opener, HTTPRedirectHandler
+
+def https(url):
+    u=urlsplit(url)
+    if u.scheme!='https' or not u.hostname or u.username or u.password or '\\' in url:
+        raise ValueError('A public HTTPS URL is required')
+    return url
+
+def source(m):
+    u=m.get('updates')
+    if u is None: return {}
+    p=u['provider']
+    if p in ('github','gitlab'):
+        repo=u['repository']
+        check(re.fullmatch(r'[\w.-]+(?:/[\w.-]+)+',repo) and not {'.','..'}.intersection(repo.split('/')),'Invalid repository')
+        check(isinstance(u['asset'],str) and u['asset'].endswith('.zip'),'Expected ZIP asset')
+    elif p=='custom': https(u['url'])
+    elif p=='nexus':
+        check(re.fullmatch('[a-z0-9-]+',u['game']) and type(u['modId']) is int and u['modId']>0,'Invalid Nexus source')
+    else: raise ValueError('Unsupported update provider')
+    return u
+
+def homepage(u):
+    p=u.get('provider')
+    if p=='nexus': return f"https://www.nexusmods.com/{u['game']}/mods/{u['modId']}"
+    if p=='custom': return u['url']
+    if p: return 'https://'+p+'.com/'+u['repository']
+    return ''
+
+class Redirect(HTTPRedirectHandler):
+    def redirect_request(self,req,fp,code,msg,headers,newurl):
+        if req.has_header('Apikey'): raise ValueError('Unexpected Nexus redirect')
+        return super().redirect_request(req,fp,code,msg,headers,https(newurl))
+
+def download(url,limit=160_000_000,headers=None):
+    req=Request(https(url),headers=headers or {})
+    with build_opener(Redirect).open(req,timeout=15) as r:
+        raw=r.read(limit+1)
+        check(len(raw)<=limit,'Download too large')
         return raw
 
+def version(v):
+    check(re.fullmatch(VER,v),'Use a three-part version')
+    return tuple(map(int,v.split('.')))
+
 def latest(m):
-    try:
-        info=json.loads(download('https://api.github.com/repos/'+m['repo']+'/releases/latest'))
-    except Exception as e:
-        if getattr(e,'code',None)==404: raise ValueError('No public release found') from e
-        raise
-    v=info['tag_name'].lstrip('v')
-    a=next((a for a in info['assets'] if a['name']==m['asset'].format(version=v)),None)
-    check(a and re.fullmatch(VER,v),'No matching release for '+m['name'])
-    return dict(m,version=v,url=a['browser_download_url'],digest=a.get('digest'))
+    u=source(m)
+    p=u['provider']
+    digest=url=None
+    if p=='custom':
+        info=json.loads(download(u['url'],1_000_000))
+        v=info['version']
+        url=https(info['download'])
+        digest='sha256:'+info['sha256'].lower()
+        check(re.fullmatch('sha256:[0-9a-f]{64}',digest),'Invalid SHA-256')
+    elif p=='nexus':
+        key=os.getenv('NEXUS_API_KEY')
+        check(key,'Set NEXUS_API_KEY for version checks or visit the mod page')
+        info=json.loads(download(f"https://api.nexusmods.com/v1/games/{u['game']}/mods/{u['modId']}.json",2_000_000,
+            {'apikey':key,'Application-Name':'Chained Beasts Mod Manager','Application-Version':'0.2.0'}))
+        v=info['version']
+    else:
+        github=p=='github'
+        repo=u['repository']
+        endpoint=('https://api.github.com/repos/'+repo+'/releases/latest' if github else
+                  'https://gitlab.com/api/v4/projects/'+quote(repo,safe='')+'/releases/permalink/latest')
+        info=json.loads(download(endpoint,2_000_000))
+        v=info['tag_name'].removeprefix('v')
+        assets=info['assets'] if github else info['assets']['links']
+        name=u['asset'].replace('{version}',v)
+        a=next((a for a in assets if a['name']==name),None)
+        check(a,'No matching asset '+name)
+        url=https(a.get('browser_download_url') or a.get('direct_asset_url') or a['url'])
+        digest=a.get('digest')
+    if version(v)>version(m['version']):
+        return dict(id=m['id'],version=v,url=url,digest=digest,source=u,previous=m['version'])
+
+def retrieve(release):
+    data=download(release['url'])
+    if release['digest']: check('sha256:'+sha(data)==release['digest'],'Release checksum mismatch')
+    meta,_=unpack(data,release)
+    check(source(meta)==release['source'],'Source changed. Review the new ZIP manually.')
+    return data
+
+def vanilla():
+    steam='steam'
+    if os.name=='nt':
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,r'Software\Valve\Steam') as key:
+            steam=winreg.QueryValueEx(key,'SteamExe')[0]
+    subprocess.Popen([steam,'-applaunch','3569420','--doorstop-enabled','false'])
 
 def compare(local,remote):
     return [k+'   '+local.get(k,'missing')+' / '+remote.get(k,'missing')
@@ -124,6 +200,8 @@ class Manager:
         return b
     def add(self,b,expected=None):
         m,files=unpack(b,expected)
+        if 'iconHash' in m:
+            with zipfile.ZipFile(io.BytesIO(b)) as z: self.blob(z.read('icon.png'))
         self.s['mods'][m['id']]=dict(m,files={n:self.blob(x) for n,x in files.items()})
         return m['id']
     @property
@@ -180,21 +258,21 @@ class Manager:
         check(old['game']==str(self.game) and self.snapshot(after)==after,'Files changed since backup')
         self.s=old
         self.commit(before)
-    def apply(self,mode=None,extra=None):
+    def apply(self,enable_loader=False,extra=None):
         wanted=self.plan()
         changes=extra or {}
         for n,h in self.snapshot(set(wanted)|set(self.s['owned'])).items():
             check(h in (self.s['owned'].get(n),wanted.get(n)) or h is None,'External file conflict: '+n)
             changes[n]=wanted.get(n)
         self.s['owned']=wanted
-        if mode is not None:
+        if enable_loader or self.active:
             n='doorstop_config.ini'
-            if self.path(n).exists():
-                b=self.path(n).read_bytes()
-                b,count=re.subn(rb'(?im)^enabled[ \t]*=[ \t]*(true|false)',b'enabled = '+(b'true' if mode else b'false'),b,count=1)
+            if n in changes or self.path(n).exists():
+                b=self.read(changes[n]) if n in changes else self.path(n).read_bytes()
+                b,count=re.subn(rb'(?im)^enabled[ \t]*=[ \t]*(true|false)',b'enabled = true',b,count=1)
                 check(count,'Unknown Doorstop configuration')
                 changes[n]=self.blob(b)
-            elif mode: raise ValueError('Install BepInEx first.')
+            else: raise ValueError('Install BepInEx first.')
         self.commit(changes)
     def framework(self):
         b=(ROOT/'loader.zip').read_bytes()

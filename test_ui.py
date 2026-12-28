@@ -33,11 +33,13 @@ with tempfile.TemporaryDirectory(dir=ui.ROOT/'.build') as temp:
     (p/'doorstop_config.ini').touch()
     (p/'ChainedBeasts.exe').touch()
     w.m=Mock(game=p)
-    with patch.object(ui,'ask',return_value=True), patch.object(ui,'QDesktopServices') as desktop:
+    with patch.object(ui,'ask',return_value=True), patch.object(ui,'QDesktopServices') as desktop, patch.object(ui.subprocess,'Popen') as run:
         for mode in [True,False]:
             w.launch(mode)
-            w.m.apply.assert_called_with(mode)
+            w.m.apply.assert_called_with(True)
             assert desktop.openUrl.call_args.args[0].toString()=='steam://rungameid/3569420'
+        assert run.call_args.args[0][-4:]==['-applaunch','3569420','--doorstop-enabled','false']
+        desktop.openUrl.assert_called_once()
     w.m.reset_mock()
     w.m.game=ui.ROOT
     w.m.s={'owned':{'a':'b'},'profiles':{'Default':['a']},'current':'Default'}
@@ -47,5 +49,4 @@ with tempfile.TemporaryDirectory(dir=ui.ROOT/'.build') as temp:
         w.choose()
         w.m.apply.assert_called_once()
         assert w.m.s['profiles']['Default']==['a'] and not w.m.s['profiles'][w.m.s['current']]
-assert ui.validate(ui.REG[0])['configs']==['chainedbeasts.couchonline.cfg']
 print('UI geometry, Steam URLs, folder change and config checks passed')

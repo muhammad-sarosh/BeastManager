@@ -11,12 +11,10 @@ from PySide6.QtSvg import QSvgRenderer
 def glyph(key,color='#decde9',size=20):
     paths={
         'Library':'<path d="M3 4h4v16H3z M10 4v16 M14 5l4-1 4 15-4 1z"/>',
-        'Discover':'<circle cx="12" cy="12" r="9"/><path d="M16 8l-2.5 5.5L8 16l2.5-5.5z"/>',
         'Profiles':'<circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1q0-5 7-5t7 5v1 M16 5q6 3 0 6 M18 14q4 1 4 6"/>',
         'Settings':'<path d="M3 6h6m4 0h8M3 12h11m4 0h3M3 18h3m4 0h11"/><circle cx="11" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/>',
         'down':'<path d="M6 9l6 6 6-6"/>',
-        'couch-online':'<path d="M5 11V7q0-3 3-3h8q3 0 3 3v4 M5 19v1m14-1v1 M5 18q-3 0-3-3v-3a2 2 0 0 1 4 0v2h12v-2a2 2 0 0 1 4 0v3q0 3-3 3z"/>',
-        'presets':'<path d="M3 7l9-5 9 5-9 5z M3 12l9 5 9-5 M3 17l9 5 9-5"/>',
+        'layers':'<path d="M3 7l9-5 9 5-9 5z M3 12l9 5 9-5 M3 17l9 5 9-5"/>',
         'mod':'<path d="M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10"/>'
     }
     svg=f'<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="{color}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">{paths.get(key,paths["mod"])}</svg>'
@@ -137,7 +135,8 @@ class Window(QMainWindow):
         self.resize(1140,740)
         self.setMinimumSize(970,650)
         self.page='Library'
-        self.catalog={m['id']:m for m in REG}
+        self.available={}
+        self.setAcceptDrops(True)
         self.busy=False
         self.draw()
     def run(self,f):
@@ -145,10 +144,10 @@ class Window(QMainWindow):
         except Exception as e:
             QMessageBox.warning(self,'Could not complete action',str(e))
             self.draw()
-    def background(self,fn,callback):
+    def background(self,fn,callback,automatic=False):
         self.busy=True
-        self.centralWidget().setEnabled(False)
-        self.setWindowTitle('Chained Beasts   /   Checking GitHub…')
+        if not automatic: self.centralWidget().setEnabled(False)
+        self.setWindowTitle('Chained Beasts   /   Checking releases…')
         self.worker=Worker(fn)
         self.callback=callback
         self.worker.done.connect(self.finished)
@@ -158,24 +157,13 @@ class Window(QMainWindow):
         self.busy=False
         self.centralWidget().setEnabled(True)
         self.setWindowTitle('Chained Beasts   /   Mod Manager')
-        if error: QMessageBox.warning(self,'GitHub',error)
+        if error: QMessageBox.warning(self,'Updates',error)
         else: self.run(lambda:self.callback(value))
     def closeEvent(self,e):
         if self.busy: e.ignore()
-    def disk(self,m):
-        return (ROOT/(m['id']+'.zip'))
-    def existing(self):
-        found={}
-        for m in REG:
-            if not m.get('dll') or m['id'] in self.m.s['mods'] or not self.disk(m).exists(): continue
-            p=self.m.game/PL/m['dll']
-            if p.is_file() and p.read_bytes()==unpack(self.disk(m).read_bytes(),m)[1][PL+m['dll']]:
-                found[m['id']]=m
-        return found
     def draw(self,page=None):
         if page: self.page=page
         self.m=m=Manager()
-        self.external=self.existing()
         root=QWidget()
         self.setCentralWidget(root)
         h=QHBoxLayout(root)
@@ -204,7 +192,7 @@ class Window(QMainWindow):
         combo.setMenu(menu)
         a.addWidget(combo)
         a.addSpacing(23)
-        for k in ['Library','Discover','Profiles','Settings']:
+        for k in ['Library','Profiles','Settings']:
             nav=btn('   '+k,lambda k=k:self.draw(k),'selected' if k==self.page else 'nav')
             nav.setIcon(QIcon(glyph(k)))
             nav.setIconSize(QSize(20,20))
@@ -212,12 +200,12 @@ class Window(QMainWindow):
         a.addStretch()
         ok=(m.game/'ChainedBeasts.exe').exists()
         a.addWidget(label('  ●   '+('Game detected' if ok else 'Select game folder'),13,'#8ee0bc' if ok else '#ffc781'))
-        a.addWidget(label('  Manager   0.1.2',12,'#a69db6'))
+        a.addWidget(label('  Manager   0.2.0',12,'#a69db6'))
         main=QWidget()
         h.addWidget(main,1)
         l=box(main,32,28,20)
         row(l,label(self.page,30,bold=True),None,btn('Check updates',self.updates),btn('＋  Import ZIP',self.manual))
-        if self.page in ('Library','Discover'):
+        if self.page=='Library':
             banner=Banner()
             banner.setFixedHeight(178)
             b=box(banner,26,20,5)
@@ -232,20 +220,22 @@ class Window(QMainWindow):
             search=QLineEdit()
             search.setPlaceholderText('Search mods…')
             search.setFixedWidth(215)
-            row(l,label((f'{len(m.active)+len(self.external)} enabled' if self.page=='Library' else 'Mod catalog'),18,bold=True),None,search)
+            direct=[k for k,r in self.releases().items() if r['url']]
+            heading=row(l,label(f'{len(m.active)} enabled',18,bold=True),None,search)
+            if len(direct)>1: heading.addWidget(btn('Update all',lambda:self.update(direct)))
         scroll=QScrollArea()
         scroll.setWidgetResizable(True)
         body=QWidget()
         scroll.setWidget(body)
         l.addWidget(scroll)
         self.list=box(body,0,0)
-        if self.page in ('Library','Discover'):
-            items=(m.s['mods']|self.external) if self.page=='Library' else self.catalog
+        if self.page=='Library':
+            items=m.s['mods']
             cards=[(v['name'].lower(),self.card(k,v)) for k,v in items.items()]
             search.textChanged.connect(lambda text:[w.setVisible(text.lower() in n) for n,w in cards])
             if not cards:
-                self.list.addWidget(label('Your library is empty. Choose a mod to get started.',16))
-                row(self.list,btn('Browse Discover',lambda:self.draw('Discover'),'primary'),None)
+                self.list.addWidget(label('Your library is empty. Drop a mod ZIP here or import one from disk.',16))
+                row(self.list,btn('Import ZIP',self.manual,'primary'),None)
         elif self.page=='Profiles': self.profiles()
         else: self.settings()
         self.list.addStretch()
@@ -254,14 +244,14 @@ class Window(QMainWindow):
         frame.setObjectName('card')
         l=box(frame,20,16,9)
         active=k in self.m.active
-        cat=self.catalog.get(k)
-        installed=k in self.m.s['mods']
-        update=installed and cat and tuple(map(int,cat['version'].split('.')))>tuple(map(int,self.m.s['mods'][k]['version'].split('.')))
+        release=self.releases().get(k)
         badge=label('')
-        badge.setPixmap(glyph(k,'#ffa994' if k=='couch-online' else '#edbfff',28))
+        image=QPixmap()
+        if v.get('iconHash'): image.loadFromData(self.m.read(v['iconHash']),'PNG')
+        badge.setPixmap(glyph('mod',size=28) if image.isNull() else image.scaled(46,46,Qt.KeepAspectRatio,Qt.SmoothTransformation))
         badge.setAlignment(Qt.AlignCenter)
         badge.setFixedSize(55,55)
-        badge.setStyleSheet(badge.styleSheet()+(';background:#443354;color:#edbfff;' if k!='couch-online' else ';background:#503143;color:#ffa994;')+'border-radius:12px')
+        badge.setStyleSheet('background:#393048;border-radius:12px')
         r=row(l,badge)
         col=QVBoxLayout()
         r.addLayout(col,1)
@@ -269,20 +259,22 @@ class Window(QMainWindow):
         sub=label(v.get('description',k),13,'#c3bbcf')
         sub.setWordWrap(True)
         col.addWidget(sub)
-        record=self.m.s['mods'].get(k,v)
-        configs=record.get('configs',self.catalog.get(k,{}).get('configs',[]))
-        if installed or k in self.external:
-            for cfg in configs:
-                path=self.m.path('BepInEx/config/'+safe(cfg))
-                if path.is_file():
-                    r.addWidget(btn('Configure' if len(configs)==1 else cfg,lambda p=path:self.edit(p)))
-        if update: r.addWidget(btn('Update',lambda:self.install(cat)))
-        if k in self.external: r.addWidget(btn('Manage',lambda:self.install(v)))
-        elif not installed: r.addWidget(btn('Install',lambda:self.install(v),'primary'))
-        else:
-            r.addWidget(btn('✓  Enabled' if active else 'Disabled',lambda:self.toggle(k),'on' if active else ''))
-            r.addWidget(btn('Remove',lambda:self.remove(k)))
-        l.addWidget(label({'local':'Local only','everyone':'All players need this version','host':'Host only'}[v['scope']]+('    ·    Enabled outside manager' if k in self.external else ''),12,'#ccabdF'))
+        for cfg in v.get('configs',[]):
+            path=self.m.path('BepInEx/config/'+safe(cfg))
+            if path.is_file(): r.addWidget(btn('Configure' if len(v['configs'])==1 else cfg,lambda p=path:self.edit(p)))
+        r.addWidget(btn('✓  Enabled' if active else 'Disabled',lambda:self.toggle(k),'on' if active else ''))
+        r.addWidget(btn('Remove',lambda:self.remove(k)))
+        u=source(v)
+        scope={'local':'Local only','everyone':'All players need this version','host':'Host only'}[v['scope']]
+        foot=row(l,label(scope,12,'#ccabdf'),None)
+        if u:
+            link=btn({'github':'GitHub','gitlab':'GitLab','custom':'Update feed','nexus':'Nexus Mods'}[u['provider']]+' ↗',lambda:QDesktopServices.openUrl(QUrl(homepage(u))))
+            link.setToolTip(homepage(u))
+            link.setStyleSheet('color:#d0b6eb;background:transparent;border:none;padding:3px;font-size:12px')
+            foot.addWidget(link)
+        else: foot.addWidget(label('Local ZIP',12,'#baaaca'))
+        if release:
+            foot.addWidget(btn(('Update ' if release['url'] else 'View ')+release['version'],lambda:self.update([k]) if release['url'] else link.click(),'primary'))
         self.list.addWidget(frame)
         return frame
     def apply(self):
@@ -292,33 +284,76 @@ class Window(QMainWindow):
             extra=self.m.framework()
         self.m.apply(extra=extra)
         self.draw()
-    def install(self,v):
-        if self.disk(v).exists() and any(r['id']==v['id'] and r['version']==v['version'] for r in REG):
-            self.accept(self.disk(v).read_bytes(),v)
-        else:
-            def fetch():
-                m=v if v.get('url') else latest(v)
-                b=download(m['url'])
-                if m.get('digest'): check('sha256:'+sha(b)==m['digest'],'Release checksum mismatch')
-                return b,m
-            self.background(fetch,lambda pair:self.accept(*pair))
-    def manual(self):
-        p=QFileDialog.getOpenFileName(self,'Import mod',str(ROOT),'Mod packages (*.zip)')[0]
-        if p:
-            check(Path(p).stat().st_size<160_000_000,'Package too large')
-            self.accept(Path(p).read_bytes())
-    def accept(self,b,expected=None):
-        v,files=unpack(b,expected)
+    def import_zip(self,p):
+        check(p.stat().st_size<160_000_000,'Package too large')
+        b=p.read_bytes()
+        v,files=unpack(b)
         k=v['id']
         old=self.m.s['mods'].get(k)
-
-        prompt=('Replace across all profiles' if old else 'Install and enable')+' '+v['name']+' '+v['version']+'?\n\nOnly install trusted mods. They run with your account permissions.'
-        if k in self.external and expected and self.disk(v).read_bytes()==b:
-            prompt=v['name']+' is already enabled. Add it to this profile so you can disable, update or remove it here?'
+        same=all(self.m.path(n).is_file() and sha(self.m.path(n).read_bytes())==sha(x) for n,x in files.items())
+        action='Replace across all profiles' if old else ('Manage existing installation' if same else 'Install and enable')
+        origin=homepage(source(v)) or 'Local ZIP'
+        prompt=f"{action} — {v['name']} {v['version']}?\n\nUpdates: {origin}\n\nOnly install trusted plugins. They run with your account permissions."
+        if old and source(old)!=source(v): prompt+='\n\nThe update source will change.'
         if ask(prompt):
-            self.m.add(b,expected)
+            self.m.add(b)
             if not old: self.m.active.append(k)
             self.apply()
+    def manual(self):
+        p=QFileDialog.getOpenFileName(self,'Import mod',str(ROOT),'Mod packages (*.zip)')[0]
+        if p: self.import_zip(Path(p))
+    def dragEnterEvent(self,e):
+        urls=e.mimeData().urls()
+        if not self.busy and len(urls)==1 and urls[0].isLocalFile() and urls[0].toLocalFile().lower().endswith('.zip'):
+            e.acceptProposedAction()
+    def dropEvent(self,e):
+        if not self.busy:
+            self.run(lambda:self.import_zip(Path(e.mimeData().urls()[0].toLocalFile())))
+    def releases(self):
+        return {k:r for k,r in self.available.items() if k in self.m.s['mods']
+                and self.m.s['mods'][k]['version']==r['previous'] and source(self.m.s['mods'][k])==r['source']}
+    def update(self,keys):
+        if self.busy: return
+        releases=[self.releases()[k] for k in keys if self.releases()[k]['url']]
+        if not releases: return
+        details='\n'.join(r['id']+' → '+r['version']+'   ('+urlsplit(r['url']).hostname+')' for r in releases)
+        if not ask('Update across all profiles?\n\n'+details): return
+        def install(batch):
+            self.m=Manager()
+            for r,b in batch:
+                check(self.releases().get(r['id'])==r,'Library changed. Check updates again.')
+                self.m.add(b,r)
+            self.apply()
+        self.background(lambda:[(r,retrieve(r)) for r in releases],install)
+    def updates(self,automatic=False):
+        if self.busy: return
+        mods=list(self.m.s['mods'].values())
+        def fetch():
+            result,errors={},[]
+            for v in mods:
+                try:
+                    if source(v):
+                        item=latest(v)
+                        if item: result[v['id']]=item
+                except Exception as e: errors.append(v['name']+' — '+str(e))
+            return result,errors
+        def show(pair):
+            self.available,errors=pair
+            if self.page=='Library': self.draw()
+            if not automatic:
+                QMessageBox.information(self,'Updates','\n'.join([f'{len(self.releases())} updates available']+errors))
+        self.background(fetch,show,automatic)
+    def launch(self,mode):
+        if not mode:
+            if (self.m.game/'doorstop_config.ini').exists(): self.m.apply(True)
+            else: self.m.guard()
+            vanilla()
+            return
+        if not (self.m.game/'doorstop_config.ini').exists():
+            if not ask('Install BepInEx before launch?'): return
+            self.m.apply(True,extra=self.m.framework())
+        else: self.m.apply(True)
+        check(QDesktopServices.openUrl(QUrl('steam://rungameid/3569420')),'Steam could not open.')
     def toggle(self,k):
         a=self.m.active
         if k in a: a.remove(k)
@@ -330,29 +365,6 @@ class Window(QMainWindow):
                 if k in a: a.remove(k)
             del self.m.s['mods'][k]
             self.apply()
-    def updates(self):
-        def fetch():
-            result,errors={},[]
-            for k,v in self.catalog.items():
-                try: result[k]=latest(v)
-                except Exception as e: errors.append(k+' — '+str(e))
-            return result,errors
-        def show(pair):
-            result,errors=pair
-            self.catalog.update(result)
-            self.draw()
-            QMessageBox.information(self,'GitHub releases','\n'.join([k+'   '+v['version'] for k,v in result.items()]+errors))
-        self.background(fetch,show)
-    def launch(self,mode):
-        if mode and not (self.m.game/'doorstop_config.ini').exists():
-            check(ask('Install BepInEx before launch?'),'Launch cancelled.')
-            self.m.apply(extra=self.m.framework())
-        if not mode and not ask('Disable Doorstop for vanilla play? It stays disabled until you launch modded.'): return
-        self.m.apply(mode)
-        check(QDesktopServices.openUrl(QUrl('steam://rungameid/3569420')),'Steam could not open.')
-    def switch(self,k):
-        self.m.s['current']=k
-        self.apply()
     def profiles(self):
         l=self.list
         l.addWidget(label('Mod profiles',21,bold=True))
@@ -404,6 +416,12 @@ class Window(QMainWindow):
             self.switch(k)
     def settings(self):
         l=self.list
+        flag=ROOT/'data/no-startup-check'
+        def auto():
+            if flag.exists(): flag.unlink()
+            else: atomic(flag,b'1')
+            self.draw()
+        row(l,label('Check for updates at startup'),None,btn('Off' if flag.exists() else 'On',auto))
         l.addWidget(label('Game folder',18,bold=True))
         t=label(self.m.s['game'] or 'Game not detected',13,'#bcb1cb')
         t.setWordWrap(True)
@@ -468,14 +486,16 @@ if __name__=='__main__':
     if not lock.tryLock(0):
         QMessageBox.warning(None,'Chained Beasts','Manager already running or folder is read-only.')
         sys.exit(1)
-    app.setWindowIcon(QIcon(glyph('presets','#ffbd74',48)))
+    app.setWindowIcon(QIcon(glyph('layers','#ffbd74',48)))
     window=Window()
     if '--preview' in sys.argv: window.setAttribute(Qt.WA_DontShowOnScreen)
     window.show()
     if '--preview' in sys.argv:
-        for page in ['Settings','Profiles','Library','Discover']: window.draw(page)
+        for page in ['Settings','Profiles','Library']: window.draw(page)
         (ROOT/'.build').mkdir(exist_ok=True)
         app.processEvents()
         window.grab().scaledToWidth(900,Qt.SmoothTransformation).save(str(ROOT/'.build/preview.png'))
-    else: app.exec()
+    else:
+        if not (ROOT/'data/no-startup-check').exists(): window.updates(True)
+        app.exec()
     lock.unlock()
