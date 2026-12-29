@@ -14,6 +14,6 @@ if (!(Test-Path $py)) {
 if ($LASTEXITCODE) {throw 'Bundle failed'}
 & $py -m PyInstaller --noconfirm --windowed --icon assets/beastmanager.ico --add-data "assets/beastmanager.ico:assets" --name BeastManager-0.2.4 --workpath .build/work --specpath . manager.py
 if ($LASTEXITCODE) {throw 'Build failed'}
-Copy-Item loader.zip,loader.sha256,README.md dist/BeastManager-0.2.4/
+Copy-Item loader.zip,loader.sha256,README.md,MODDING.md dist/BeastManager-0.2.4/
 New-Item -ItemType Directory -Force dist/BeastManager-0.2.4/assets | Out-Null
 Copy-Item assets/beastmanager.png,assets/library.png dist/BeastManager-0.2.4/assets/
