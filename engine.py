@@ -1,6 +1,10 @@
 import hashlib, io, json, os, re, subprocess, sys, uuid, zipfile
 from pathlib import Path
-from urllib.request import urlopen
+from version import APP_VERSION
+
+PACKAGE_FORMAT = 1
+GAME_BUILD = 27542405
+RELEASE_PAGE = 'https://github.com/muhammad-sarosh/BeastManager/releases/latest'
 
 ROOT = Path(sys.executable if getattr(sys,'frozen',False) else __file__).resolve().parent
 DATA = ROOT/'data'
@@ -44,6 +48,13 @@ def safe(name):
     return name
 
 def validate(m):
+    check(isinstance(m,dict) and all(k in m for k in ('id','version','name','scope')),
+          'mod.json needs id, version, name and scope')
+    check(type(m.get('format')) is int and m['format']==PACKAGE_FORMAT and
+          type(m.get('gameBuild')) is int and m['gameBuild']==GAME_BUILD,
+          f'Requires format {PACKAGE_FORMAT} for build {GAME_BUILD}')
+    check(isinstance(m['id'],str) and isinstance(m['version'],str) and
+          isinstance(m.get('requires',{}),dict),'Invalid ID, version or dependencies')
     check(re.fullmatch(ID,m['id']) and re.fullmatch(VER,m['version']) and
           isinstance(m['name'],str) and 0<len(m['name'])<=80 and
           m['scope'] in ('everyone','local','host'),'Invalid mod metadata')
@@ -56,6 +67,8 @@ def validate(m):
 def unpack(raw, expected=None):
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
         check(len(z.infolist())<6000 and sum(i.file_size for i in z.infolist())<600_000_000,'Package too large')
+        for key in ('mod.json','icon.png'):
+            check(z.namelist().count(key)<=1,'Duplicate '+key)
         files={}
         seen=set()
         for i in z.infolist():
@@ -80,7 +93,7 @@ def unpack(raw, expected=None):
             m['iconHash']=sha(icon)
         if expected:
             check((expected['id'],expected['version'])==(m['id'],m['version']),'Unexpected package identity')
-        check(m.get('gameBuild')==27542405 and m.get('format')==1,'Requires format 1 for build 27542405')
+
         return m,files
 
 from urllib.parse import urlsplit, quote
@@ -129,6 +142,16 @@ def version(v):
     check(re.fullmatch(VER,v),'Use a three-part version')
     return tuple(map(int,v.split('.')))
 
+def latest_manager():
+    """Only advertise official stable releases with a downloadable Windows build."""
+    data=json.loads(download('https://api.github.com/repos/muhammad-sarosh/BeastManager/releases/latest',2_000_000))
+    if data.get('draft') or data.get('prerelease'): return None
+    v=data['tag_name'].removeprefix('v')
+    if version(v)<=version(APP_VERSION): return None
+    check(any(a['name']==f'BeastManager-{v}-Windows.zip' for a in data['assets']),
+          'The latest release has no Windows ZIP yet')
+    return v
+
 def latest(m):
     u=source(m)
     p=u['provider']
@@ -143,7 +166,7 @@ def latest(m):
         key=os.getenv('NEXUS_API_KEY')
         check(key,'Set NEXUS_API_KEY for version checks or visit the mod page')
         info=json.loads(download(f"https://api.nexusmods.com/v1/games/{u['game']}/mods/{u['modId']}.json",2_000_000,
-            {'apikey':key,'Application-Name':'Chained Beasts Mod Manager','Application-Version':'0.2.4'}))
+            {'apikey':key,'Application-Name':'Chained Beasts Mod Manager','Application-Version':APP_VERSION}))
         v=info['version']
     else:
         github=p=='github'
@@ -191,7 +214,7 @@ class Manager:
     def blob(self,b):
         key=sha(b)
         p=self.base/'storage'/key
-        if not p.exists(): atomic(p,b)
+        if not p.exists() or sha(p.read_bytes())!=key: atomic(p,b)
         return key
     def read(self,key):
         check(re.fullmatch('[0-9a-f]{64}',key),'Invalid storage key')
@@ -276,15 +299,27 @@ class Manager:
         old=json.loads(self.state.read_bytes()) if self.state.exists() else dict(game=str(self.game),mods={},profiles={'Default':[]},current='Default',owned={})
         check(old['game']==str(self.game),'Game location changed')
         delta={n:h for n,h in changes.items() if before[n]!=h}
-        if delta or old!=self.s:
-            atomic(self.base/'undo.json',json.dumps([old,{n:before[n] for n in delta},delta]).encode())
+        if not delta and old==self.s: return
+        undo=self.base/'undo.json'
+        previous=undo.read_bytes() if undo.exists() else None
+        # Validate staged content before touching game files or replacing Undo.
+        for h in set(delta.values())-{None}: self.read(h)
+        written=[]
         try:
-            self.write(delta)
+            atomic(undo,json.dumps([old,{n:before[n] for n in delta},delta]).encode())
+            for n,h in delta.items():
+                self.write({n:h})
+                written.append(n)
             self.save()
         except Exception:
-            self.write({n:before[n] for n in delta})
+            self.s=old
+            # A locked destination was never written. Don't let it block rollback.
+            self.write({n:before[n] for n in reversed(written)})
+            if previous is None: undo.unlink(missing_ok=True)
+            else: atomic(undo,previous)
             raise
     def restore(self):
+        check((self.base/'undo.json').exists(),'There is no change to undo yet.')
         old,before,after=json.loads((self.base/'undo.json').read_bytes())
         check(old['game']==str(self.game) and self.snapshot(after)==after,'Files changed since backup')
         self.s=old
@@ -292,7 +327,9 @@ class Manager:
     def apply(self,enable_loader=False,extra=None,approved=None):
         wanted=self.plan()
         changes=extra or {}
-        observed=self.snapshot(set(wanted)|set(self.s['owned']))
+        paths=set(wanted)|set(self.s['owned'])
+        check(len({n.casefold() for n in paths})==len(paths),'Plugin path case changed. Keep the original capitalization.')
+        observed=self.snapshot(sorted(paths))
         for n,h in observed.items():
             if approved and n in approved:
                 check(n in wanted and n not in self.s['owned'] and h==approved[n],'File changed since confirmation: '+n)

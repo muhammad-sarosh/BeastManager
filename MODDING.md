@@ -6,6 +6,12 @@ This guide starts with a compiled BepInEx plugin. It covers what to ship, how Be
 
 [First package](#first-package) · [Manifest](#manifest) · [Profiles and dependencies](#profiles-and-dependencies) · [Updates](#updates) · [Release checklist](#release-checklist) · [Troubleshooting](#troubleshooting)
 
+## Compatibility policy
+
+BeastManager 1.x supports package format 1. Existing valid format 1 packages for the supported game build do not need repackaging for the manager upgrade. Keep the same ID, file path capitalization, plugin GUID and update source. A manager release alone does not require a mod version bump.
+
+Within format 1, new optional fields must leave older packages working. A change to required fields or their meaning needs a new package format. Support for a game build is a separate compatibility decision. Check the target before each game update.
+
 ## First package
 
 Build and test against the target IL2CPP loader and game assemblies. UI, gameplay, networking and cosmetic plugins use the same layout. The plugin must work from the plugins directory without running an installer. Mods that need root file replacements, preloader patchers or extra installation scripts cannot be fully installed through this format.

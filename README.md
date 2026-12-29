@@ -31,12 +31,12 @@ Read the [BeastManager mod author guide](MODDING.md) for a working package layou
 
 ## Managing updates
 
-BeastManager checks for updates at startup unless you turn this off in Settings. **Check updates** also reports provider errors. Confirm downloads individually or use **Update all** for direct downloads. For local or Nexus mods, download the new ZIP and import it with the same mod ID. Updates apply across profiles.
+BeastManager checks for updates to itself and your installed mods at startup unless you turn this off in Settings. If a newer stable Windows build is available, the sidebar links to its GitHub release. Download and extract it manually using the upgrade steps above. **Check updates** also reports provider errors. Confirm downloads individually or use **Update all** for direct downloads. For local or Nexus mods, download the new ZIP and import it with the same mod ID. Updates apply across profiles.
 
 ## Development
 
-Build.ps1 uses Python, a project-local virtual environment, Qt for Python and PyInstaller. Provide loader.zip and loader.sha256 in the project root. To prepare those files from a trusted compatible standalone ZIP with a Payload directory run python bundle.py . path-to-standalone.zip. Build.ps1 excludes plugin packages from the portable distribution.
+Build.ps1 uses Python, a project-local virtual environment, Qt for Python and PyInstaller. Provide loader.zip and loader.sha256 in the project root. To prepare those files from a trusted compatible standalone ZIP with a Payload directory run python bundle.py . path-to-standalone.zip. Build.ps1 excludes plugin packages from the portable distribution. Set the application version in `version.py` only. The build creates the Windows ZIP and a SHA-256 checksum under `dist`. The mod package format and game build are independent of the application version.
 
-Run python -B test_manager.py after bundling with the supported game installed. Tests copy two files from the detected game into a disposable folder and exercise deployment there. Run manager.py --preview for a hidden UI smoke test.
+Run `python -B test_manager.py`, `python -B test_ui.py` and `python -B test_release.py` in the project environment after bundling, with the supported game installed and closed. Tests copy two files from the detected game into a disposable folder and exercise deployment there. Run manager.py --preview for a hidden UI smoke test.
 
 Linux is experimental. Copy the source, loader.zip and loader.sha256 together, install Qt for Python and run python manager.py. Use the Windows game in Proton with Steam launch options WINEDLLOVERRIDES="winhttp.dll=n,b" %command%. No Linux binary is included.

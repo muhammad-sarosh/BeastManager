@@ -1,7 +1,8 @@
 from engine import *
 from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QLabel,QPushButton,QVBoxLayout,QHBoxLayout,QFrame,QComboBox,QLineEdit,QScrollArea,QMessageBox,QInputDialog,QFileDialog,QDialog,QPlainTextEdit)
 from PySide6.QtGui import QPainter,QColor,QPolygon,QLinearGradient,QIcon,QPixmap,QDesktopServices,QPen
-from PySide6.QtCore import Qt,QPoint,QUrl,QThread,Signal
+from PySide6.QtCore import Qt,QPoint,QUrl,QTimer
+from threading import Thread
 import random
 
 from PySide6.QtWidgets import QMenu
@@ -122,14 +123,16 @@ class Banner(QFrame):
             p.drawPolygon(QPolygon(pts+[QPoint(w,h)]))
         p.end()
 
-class Worker(QThread):
-    done=Signal(object,object)
+class Worker(Thread):
+    """Network reads only. The GUI thread owns all state and file changes."""
     def __init__(self,fn):
-        super().__init__()
+        super().__init__(daemon=True)
         self.fn=fn
+        self.value=self.error=None
+
     def run(self):
-        try: self.done.emit(self.fn(),None)
-        except Exception as e: self.done.emit(None,str(e))
+        try: self.value=self.fn()
+        except Exception as exc: self.error=str(exc)
 
 class Window(QMainWindow):
     def __init__(self):
@@ -139,6 +142,7 @@ class Window(QMainWindow):
         self.setMinimumSize(970,650)
         self.page='Library'
         self.available={}
+        self.manager_update=None
         self.setAcceptDrops(True)
         self.busy=False
         self.draw()
@@ -153,17 +157,24 @@ class Window(QMainWindow):
         self.setWindowTitle('BeastManager — Checking releases…')
         self.worker=Worker(fn)
         self.callback=callback
-        self.worker.done.connect(self.finished)
         self.worker.start()
-    def finished(self,value,error):
-        self.worker.wait()
+        QTimer.singleShot(80,self.finished)
+    def finished(self):
+        if self.callback is None: return
+        if self.worker.is_alive():
+            QTimer.singleShot(80,self.finished)
+            return
+        value,error=self.worker.value,self.worker.error
+        self.worker=None
         self.busy=False
         self.centralWidget().setEnabled(True)
         self.setWindowTitle('BeastManager — Chained Beasts')
         if error: QMessageBox.warning(self,'Updates',error)
         else: self.run(lambda:self.callback(value))
     def closeEvent(self,e):
-        if self.busy: e.ignore()
+        # Workers never install anything themselves. Drop pending callbacks on exit.
+        self.callback=None
+        e.accept()
     def draw(self,page=None):
         if page: self.page=page
         self.m=m=Manager()
@@ -203,7 +214,9 @@ class Window(QMainWindow):
         a.addStretch()
         ok=(m.game/'ChainedBeasts.exe').exists()
         a.addWidget(label('  ●   '+('Game detected' if ok else 'Select game folder'),13,'#8ee0bc' if ok else '#ffc781'))
-        a.addWidget(label('  BeastManager v0.2.4',12,'#a69db6'))
+        if self.manager_update:
+            a.addWidget(btn('Get v'+self.manager_update+' ↗',self.open_release,'primary'))
+        a.addWidget(label('  BeastManager v'+APP_VERSION,12,'#a69db6'))
         main=QWidget()
         h.addWidget(main,1)
         l=box(main,32,28,20)
@@ -352,23 +365,33 @@ class Window(QMainWindow):
                 self.m.add(b,r)
             self.apply()
         self.background(lambda:[(r,retrieve(r)) for r in releases],install)
+    def open_release(self):
+        check(QDesktopServices.openUrl(QUrl(RELEASE_PAGE)),'Could not open '+RELEASE_PAGE)
+
     def updates(self,automatic=False):
         if self.busy: return
         mods=list(self.m.s['mods'].values())
         def fetch():
             result,errors={},[]
+            manager=None
+            try: manager=latest_manager()
+            except Exception as e: errors.append('BeastManager — '+str(e))
             for v in mods:
                 try:
                     if source(v):
                         item=latest(v)
                         if item: result[v['id']]=item
                 except Exception as e: errors.append(v['name']+' — '+str(e))
-            return result,errors
+            return result,errors,manager
         def show(pair):
-            self.available,errors=pair
-            if self.page=='Library': self.draw()
+            previous=self.available
+            self.available,errors,manager=pair
+            changed=self.manager_update!=manager
+            self.manager_update=manager
+            if changed or (self.page=='Library' and previous!=self.available): self.draw()
             if not automatic:
-                QMessageBox.information(self,'Updates','\n'.join([f'{len(self.releases())} updates available']+errors))
+                status=f'BeastManager v{manager} available' if manager else f'Installed BeastManager v{APP_VERSION}'
+                QMessageBox.information(self,'Updates','\n'.join([status,f'Mod updates available: {len(self.releases())}']+errors))
         self.background(fetch,show,automatic)
     def launch(self,mode):
         if not mode:
@@ -564,11 +587,13 @@ class Window(QMainWindow):
         d.setWindowTitle(p.name)
         d.resize(680,500)
         l=box(d,14,14)
-        editor=QPlainTextEdit(p.read_text('utf-8-sig'))
+        original=p.read_bytes()
+        editor=QPlainTextEdit(original.decode('utf-8-sig'))
         l.addWidget(editor)
         row(l,None,btn('Cancel',d.reject),btn('Save',d.accept,'primary'))
         if d.exec():
-            self.m.commit({p.relative_to(self.m.game).as_posix():self.m.blob(editor.toPlainText().encode())})
+            name=p.relative_to(self.m.game).as_posix()
+            self.m.commit({name:self.m.blob(editor.toPlainText().encode())},observed={name:sha(original)})
             self.draw()
 
 if __name__=='__main__':
@@ -577,6 +602,7 @@ if __name__=='__main__':
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('BeastManager.ChainedBeasts')
     app=QApplication([])
     app.setApplicationName('BeastManager')
+    app.setApplicationVersion(APP_VERSION)
     app.setStyle('Fusion')
     app.setStyleSheet(STYLE)
     from PySide6.QtCore import QLockFile
