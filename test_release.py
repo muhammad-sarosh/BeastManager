@@ -72,10 +72,12 @@ def check_updates(root):
                 app.processEvents()
                 time.sleep(.01)
             assert not w.busy and w.manager_update=='9.0.0'
-            action=next(b for b in w.centralWidget().findChildren(ui.QPushButton) if 'Get v9' in b.text())
-            with patch.object(ui,'QDesktopServices') as web:
+            action=next(b for b in w.centralWidget().findChildren(ui.QPushButton) if 'Update to v9' in b.text())
+            with patch.object(ui.QMessageBox,'question',return_value=ui.QMessageBox.Yes), patch.object(w,'background') as bg, patch.object(ui.self_update,'prepare') as prepare:
                 action.click()
-                assert web.openUrl.call_args.args[0].toString()==e.RELEASE_PAGE
+                bg.call_args.args[0]()
+                assert prepare.call_args.args[0]=='9.0.0'
+                w.progress=None
         gate=Event()
         w.background(lambda:gate.wait(5),lambda _:None,True)
         assert w.close()

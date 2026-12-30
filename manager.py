@@ -1,4 +1,5 @@
 from engine import *
+import self_update
 from config_page import ConfigPage
 from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QLabel,QPushButton,QVBoxLayout,QHBoxLayout,QFrame,QComboBox,QLineEdit,QScrollArea,QMessageBox,QInputDialog,QFileDialog,QDialog,QPlainTextEdit)
 from PySide6.QtGui import QPainter,QColor,QPolygon,QLinearGradient,QIcon,QPixmap,QDesktopServices,QPen
@@ -160,11 +161,17 @@ class Window(QMainWindow):
         self.callback=callback
         self.worker.start()
         QTimer.singleShot(80,self.finished)
+    progress=None
     def finished(self):
+        if self.progress:
+            self.upgrade_button.setText(self.progress)
         if self.callback is None: return
         if self.worker.is_alive():
             QTimer.singleShot(80,self.finished)
             return
+        if self.progress:
+            self.progress=None
+            self.upgrade_button.setText('Update to v'+self.manager_update)
         value,error=self.worker.value,self.worker.error
         self.worker=None
         self.busy=False
@@ -173,6 +180,9 @@ class Window(QMainWindow):
         if error: QMessageBox.warning(self,'Updates',error)
         else: self.run(lambda:self.callback(value))
     def closeEvent(self,e):
+        if self.progress:
+            e.ignore()
+            return
         if isinstance(self.centralWidget(),ConfigPage) and not self.centralWidget().can_leave():
             e.ignore()
             return
@@ -218,9 +228,11 @@ class Window(QMainWindow):
             a.addWidget(nav)
         a.addStretch()
         ok=(m.game/'ChainedBeasts.exe').exists()
-        a.addWidget(label('  ●   '+('Game detected' if ok else 'Select game folder'),13,'#8ee0bc' if ok else '#ffc781'))
         if self.manager_update:
-            a.addWidget(btn('Get v'+self.manager_update+' ↗',self.open_release,'primary'))
+            self.upgrade_button=btn('Update to v'+self.manager_update,self.upgrade,'primary')
+            a.addWidget(self.upgrade_button)
+            a.addSpacing(6)
+        a.addWidget(label('  ●   '+('Game detected' if ok else 'Select game folder'),13,'#8ee0bc' if ok else '#ffc781'))
         a.addWidget(label('  BeastManager v'+APP_VERSION,12,'#a69db6'))
         main=QWidget()
         h.addWidget(main,1)
@@ -276,7 +288,7 @@ class Window(QMainWindow):
         r=row(l,badge)
         col=QVBoxLayout()
         r.addLayout(col,1)
-        row(col,label(v['name'],17,bold=True),label('v'+v['version'],13,'#b5a9c6'),None)
+        heading=row(col,label(v['name'],17,bold=True),label('v'+v['version'],13,'#b5a9c6'),None)
         sub=label(v.get('description',k),13,'#c3bbcf')
         sub.setWordWrap(True)
         col.addWidget(sub)
@@ -296,7 +308,10 @@ class Window(QMainWindow):
             foot.addWidget(link)
         else: foot.addWidget(label('Local ZIP',12,'#baaaca'))
         if release:
-            foot.addWidget(btn(('Update ' if release['url'] else 'View ')+release['version'],lambda:self.update([k]) if release['url'] else link.click(),'primary'))
+            action=btn(('Update to v' if release['url'] else 'View v')+release['version'],
+                       lambda:self.update([k]) if release['url'] else link.click(),'primary')
+            action.setStyleSheet('padding:4px 9px;font-size:12px;border-radius:6px')
+            heading.insertWidget(2,action)
         self.list.addWidget(frame)
         return frame
     def apply(self,approved=None):
@@ -371,8 +386,20 @@ class Window(QMainWindow):
                 self.m.add(b,r)
             self.apply()
         self.background(lambda:[(r,retrieve(r)) for r in releases],install)
-    def open_release(self):
-        check(QDesktopServices.openUrl(QUrl(RELEASE_PAGE)),'Could not open '+RELEASE_PAGE)
+    def upgrade(self):
+        if self.busy: return
+        v=self.manager_update
+        if QMessageBox.question(self,'Update BeastManager',
+                f'Download and install BeastManager v{v}? BeastManager will restart automatically. Your mods and profiles will stay in place.')!=QMessageBox.Yes:
+            return
+        self.progress='Connecting…'
+        def report(text):
+            self.progress=text
+        def restart(exe):
+            self_update.launch(exe,'--finish-update',Path(sys.executable).name)
+            self.close()
+        self.background(lambda:self_update.prepare(v,report),restart)
+        self.setWindowTitle('BeastManager — Updating…')
 
     def updates(self,automatic=False):
         if self.busy: return
@@ -611,6 +638,12 @@ if __name__=='__main__':
     app.setStyle('Fusion')
     app.setStyleSheet(STYLE)
     from PySide6.QtCore import QLockFile
+    if len(sys.argv)==3 and sys.argv[1]=='--finish-update':
+        try: self_update.finish(sys.argv[2])
+        except Exception as exc:
+            QMessageBox.warning(None,'BeastManager update failed',str(exc))
+            sys.exit(1)
+        sys.exit(0)
     lock=QLockFile(str(ROOT/'manager.lock'))
     if not lock.tryLock(0):
         QMessageBox.warning(None,'Chained Beasts','Manager already running or folder is read-only.')
@@ -619,6 +652,8 @@ if __name__=='__main__':
     window=Window()
     if '--preview' in sys.argv: window.setAttribute(Qt.WA_DontShowOnScreen)
     window.show()
+    if len(sys.argv)==3 and sys.argv[1]=='--updated':
+        self_update.ready(sys.argv[2])
     if '--preview' in sys.argv:
         for page in ['Settings','Profiles','Library']: window.draw(page)
         (ROOT/'.build').mkdir(exist_ok=True)

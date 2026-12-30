@@ -6,7 +6,7 @@
 
 Extract the complete Windows ZIP to a writable folder outside the game directory. Run the BeastManager executable from that folder. Close the game before changing mods.
 
-**Upgrading?** Close BeastManager, back up its `data` folder and copy that folder beside the new executable before launching it. Keep a backup outside the build directory if you build from source.
+**Upgrading manually from an older build?** Close BeastManager, back up its `data` folder and copy that folder beside the new executable before launching it. Keep a backup outside the build directory if you build from source.
 
 ## First session
 
@@ -31,7 +31,7 @@ Read the [BeastManager mod author guide](MODDING.md) for a working package layou
 
 ## Managing updates
 
-BeastManager checks for updates to itself and your installed mods at startup unless you turn this off in Settings. If a newer stable Windows build is available, the sidebar links to its GitHub release. Download and extract it manually using the upgrade steps above. **Check updates** also reports provider errors. Confirm downloads individually or use **Update all** for direct downloads. For local or Nexus mods, download the new ZIP and import it with the same mod ID. Updates apply across profiles.
+BeastManager checks for updates to itself and your installed mods at startup unless you turn this off in Settings. On Windows, choose **Update to** in the sidebar and confirm. BeastManager downloads the stable release from GitHub, verifies its SHA-256 checksum and restarts in place. The original executable name stays the same for shortcuts. Check the sidebar for the running version. **Check updates** also reports provider errors. Confirm downloads individually or use **Update all** for direct downloads. For local or Nexus mods, download the new ZIP and import it with the same mod ID. Updates apply across profiles.
 
 ## Development
 
