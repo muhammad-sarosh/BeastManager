@@ -1,4 +1,5 @@
 from engine import *
+from config_page import ConfigPage
 from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QLabel,QPushButton,QVBoxLayout,QHBoxLayout,QFrame,QComboBox,QLineEdit,QScrollArea,QMessageBox,QInputDialog,QFileDialog,QDialog,QPlainTextEdit)
 from PySide6.QtGui import QPainter,QColor,QPolygon,QLinearGradient,QIcon,QPixmap,QDesktopServices,QPen
 from PySide6.QtCore import Qt,QPoint,QUrl,QTimer
@@ -172,10 +173,14 @@ class Window(QMainWindow):
         if error: QMessageBox.warning(self,'Updates',error)
         else: self.run(lambda:self.callback(value))
     def closeEvent(self,e):
+        if isinstance(self.centralWidget(),ConfigPage) and not self.centralWidget().can_leave():
+            e.ignore()
+            return
         # Workers never install anything themselves. Drop pending callbacks on exit.
         self.callback=None
         e.accept()
     def draw(self,page=None):
+        self.setAcceptDrops(True)
         if page: self.page=page
         self.m=m=Manager()
         root=QWidget()
@@ -275,9 +280,10 @@ class Window(QMainWindow):
         sub=label(v.get('description',k),13,'#c3bbcf')
         sub.setWordWrap(True)
         col.addWidget(sub)
-        for cfg in v.get('configs',[]):
-            path=self.m.path('BepInEx/config/'+safe(cfg))
-            if path.is_file(): r.addWidget(btn('Configure' if len(v['configs'])==1 else cfg,lambda p=path:self.edit(p)))
+        paths=[self.m.path('BepInEx/config/'+safe(cfg)) for cfg in v.get('configs',[])]
+        paths=[p for p in paths if p.is_file()]
+        if paths:
+            r.addWidget(btn('Configure',lambda:self.edit(paths[0],paths,v['name'])))
         r.addWidget(btn('✓  Enabled' if active else 'Disabled',lambda:self.toggle(k),'on' if active else ''))
         r.addWidget(btn('Remove',lambda:self.remove(k)))
         u=source(v)
@@ -388,7 +394,7 @@ class Window(QMainWindow):
             self.available,errors,manager=pair
             changed=self.manager_update!=manager
             self.manager_update=manager
-            if changed or (self.page=='Library' and previous!=self.available): self.draw()
+            if not isinstance(self.centralWidget(),ConfigPage) and (changed or (self.page=='Library' and previous!=self.available)): self.draw()
             if not automatic:
                 status=f'BeastManager v{manager} available' if manager else f'Installed BeastManager v{APP_VERSION}'
                 QMessageBox.information(self,'Updates','\n'.join([status,f'Mod updates available: {len(self.releases())}']+errors))
@@ -544,7 +550,7 @@ class Window(QMainWindow):
             details.addWidget(label(title,16,bold=True))
             details.addWidget(label(p.name,14,'#c3bbcf'))
             line.addLayout(details,1)
-            edit=btn('Edit',lambda p=p:self.edit(p))
+            edit=btn('Edit',lambda p=p,title=title:self.edit(p,title=title))
             edit.setAccessibleName('Edit '+p.name)
             edit.setFixedWidth(78)
             line.addWidget(edit)
@@ -582,19 +588,18 @@ class Window(QMainWindow):
         if ask('Restore the previous manager state and affected game files?'):
             self.m.restore()
             self.draw()
-    def edit(self,p):
-        d=QDialog(self)
-        d.setWindowTitle(p.name)
-        d.resize(680,500)
-        l=box(d,14,14)
-        original=p.read_bytes()
-        editor=QPlainTextEdit(original.decode('utf-8-sig'))
-        l.addWidget(editor)
-        row(l,None,btn('Cancel',d.reject),btn('Save',d.accept,'primary'))
-        if d.exec():
-            name=p.relative_to(self.m.game).as_posix()
-            self.m.commit({name:self.m.blob(editor.toPlainText().encode())},observed={name:sha(original)})
-            self.draw()
+    def edit(self,p,paths=None,title=None):
+        paths=paths or [p]
+        try:
+            page=ConfigPage(self,paths,title or p.stem,paths.index(p))
+        except Exception:
+            try:
+                page=ConfigPage(self,paths,title or p.stem,paths.index(p),raw_only=True)
+            except (OSError,UnicodeError) as exc:
+                QMessageBox.warning(self,'Cannot open configuration',str(exc))
+                return
+        self.setAcceptDrops(False)
+        self.setCentralWidget(page)
 
 if __name__=='__main__':
     if sys.platform=='win32':

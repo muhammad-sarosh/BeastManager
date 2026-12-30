@@ -103,6 +103,63 @@ Generate defaults on first launch. For example, if your plugin writes `BepInEx/c
 
 Keep settings, saves and mutable data outside the deployed plugin tree. Files in the ZIP are tracked by content. Editing them at runtime can trigger an external file conflict. Generated data under `BepInEx/config` survives disable, update and removal. Migrate old settings in your plugin and avoid overwriting user choices.
 
+### Automatic settings page
+
+For an existing BepInEx plugin, list the filenames in the manifest's `configs` array. Use the standard BepInEx config bindings and leave setting descriptions enabled when saving. Generate the config on first launch. BeastManager reads the metadata from the actual UTF-8 file at edit time, so each mod can use its own sections, keys and defaults. No UI library or second schema is required.
+
+For example, a manifest entry of `"configs": ["example.lobby-tools.cfg"]` connects **Configure** to `BepInEx/config/example.lobby-tools.cfg`. A mod with several generated files gets a file selector. Each file saves separately. Here is an example of the content a plugin would generate:
+
+```ini
+[Display]
+
+## Show the party list during a match.
+# Setting type: Boolean
+# Default value: true
+ShowParty = true
+
+## Choose where to draw the party list.
+# Setting type: String
+# Default value: Left
+# Acceptable values: Left, Right, Center
+Anchor = Left
+
+## Set the panel opacity as a percentage.
+# Setting type: Int32
+# Default value: 80
+# Acceptable value range: From 10 to 100
+Opacity = 80
+
+[Labels]
+
+## Enter a short heading.
+# Setting type: String
+# Default value: Party
+Heading = Party
+
+## Choose the details to display.
+# Setting type: DetailFlags
+# Default value: Name, Level
+# Acceptable values: Name, Level, Score
+# Multiple values can be set at the same time by separating them with , (e.g. Name, Level)
+Details = Name, Level
+```
+
+Keep the comment block directly above its assignment, with no blank line in between. Use a unique key in each section. Write the English metadata labels and type names exactly as shown. The `##` lines become help text. A valid `# Default value:` enables **Reset** for that setting.
+
+| Metadata | Control |
+| --- | --- |
+| `Boolean` with true or false | Toggle |
+| `String` | Single-line text using the serialized file value |
+| `Byte`, `SByte`, signed or unsigned `Int16`, `Int32`, `Int64` | Whole-number field with type limits |
+| `Single`, `Double`, `Decimal` | Numeric field using a decimal point |
+| `# Acceptable value range: From … to …` | Inclusive bounds, with a slider for ordinary integer ranges |
+| `# Acceptable values:` with comma-separated options | Dropdown, including enum types |
+| A list plus `# Multiple values …` | Checkboxes. Use at least one value. Options named `All` and `None` are exclusive. |
+
+For optional selections, include an explicit `None` choice. Avoid commas inside option names. Values outside the declared format, unsupported types and unannotated lines are preserved when saving supported fields. Duplicate keys within a section or a file with no supported settings open in text mode. **Edit as text** shows your pending valid changes and bypasses field validation on save. The plugin should validate its own settings as well.
+
+Test by launching the game once, closing it, editing each field, saving and relaunching. Confirm the plugin reads the new values. Check that updating the mod preserves user preferences.
+
 ## Profiles and dependencies
 
 | Scope | Choose it when | Compare party |

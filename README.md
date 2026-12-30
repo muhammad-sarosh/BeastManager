@@ -14,7 +14,7 @@ Extract the complete Windows ZIP to a writable folder outside the game directory
 2. Drop one ZIP into Library or choose Import ZIP. A matching installed plugin can be adopted by importing its package. Unmanaged mods can still load even when the library is empty. On first install, accept the loader prompt if needed. Installation changes the game directory. Only install software you trust.
 3. Use Library to toggle or remove plugins. Disabling retains their contents in local storage. Removal takes them out of all profiles. Configs and cached backups remain.
 4. Launch modded or Play vanilla through Steam. Play vanilla sends --doorstop-enabled false to Steam for that launch only. Enabling a mod re-enables the loader for direct Steam launches. Other loaders are outside the manager's control.
-5. Settings edits generated BepInEx .cfg files as text. Launch a plugin at least once to generate its settings. In-game preset data is separate.
+5. Launch a plugin once to generate its settings, then close the game. Choose **Configure** in Library or **Edit** in Settings. Search by name or description, browse sections, adjust values and select **Save changes**. Use **Edit as text** for unsupported entries. Files without recognized settings open in text mode. Settings are shared across profiles. In-game preset data is separate.
 6. Undo last change restores the previous managed files and profile state if the files still match. It does not back up game saves. Make independent save backups before trying gameplay mods.
 
 ## Importing a manually installed mod
