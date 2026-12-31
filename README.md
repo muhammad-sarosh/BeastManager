@@ -33,7 +33,21 @@ If a new package conflicts with an unmanaged plugin, review the listed files. **
 
 ## Playing together
 
-Duplicate a profile, rename it and toggle mods in Library. Export shares JSON without executables. Import checks for the exact installed versions first. Compare party reads a friend's export and reports differences for mods marked everyone. This is a manual preflight, without live lobby integration. Host requirements and configuration differences must be checked separately. Unmanaged plugins are outside profiles. Each installed mod has one version shared across profiles.
+### Send a profile
+
+1. Activate the profile you want to share. Choose **Profiles â†’ Export**. **Include saved mod settings** starts on. Review the listed files for private values first. Turn it off to share only the mod list, versions and download details.
+2. Check downloads. BeastManager looks for the exact builds, including older releases, and lists any mods that need manual ZIPs. Local mods, Nexus downloads, unavailable sources and mismatched builds can appear here.
+3. Choose **Include unavailable mods in one profile ZIP** to send a single file with the profile, download details, selected settings and individual ZIPs for mods that could not be downloaded. Only redistribute mods you have permission to share. Leave it unchecked for a lightweight JSON profile.
+
+### Receive a profile
+
+1. Close the game. Choose **Profiles â†’ Import profile**, open the ZIP or JSON and review the suggested new name, versions and sources. Only accept trusted packages. Choose whether to apply any included settings.
+2. BeastManager reuses matching installed mods, reads included packages directly and downloads the rest. If anything is unavailable, the pending profile lists missing items across restarts. Your current profile stays active. Use **Add ZIPs** to select the entire bundle or several individual mod ZIPs without extracting them. **Review & retry** checks remaining sources again.
+3. When everything matches, BeastManager installs the mods and activates the profile. Installed versions and config files are shared across profiles. Applying settings replaces the listed files. **Undo last change** can restore the previous state while files still match. Game saves, in-game presets and unmanaged plugins are outside the share.
+
+Drop the profile ZIP onto BeastManager or use **Import ZIP** for the same one-file workflow. No extraction is needed. For ordinary mod ZIPs or a mods-only bundle, select a matching pending profile, create a profile or add to an existing one. A direct bulk install keeps the other mods in the selected profile and activates it.
+
+**Compare party** checks a friend's JSON for version differences on mods marked everyone. It does not check host requirements, configuration differences or the live lobby.
 
 ## Creating a mod
 

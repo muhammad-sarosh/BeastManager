@@ -182,6 +182,12 @@ Install and enable dependencies first. There is no automatic dependency download
 
 Disabling removes tracked plugin files while keeping the package in local storage. Removing a mod takes it out of every profile. Keep filenames and directories stable across releases. Importing over a matching unmanaged file can adopt it. If the bytes differ, a new import offers a verified backup before replacement. Avoid asking players to overwrite managed DLLs by hand. BeastManager protects externally modified files.
 
+### Sharing profiles
+
+The manager uses the existing manifest. Keep each published version immutable. Shared profiles identify the enabled mod IDs, versions and a checksum of the plugin paths and contents. GitHub and GitLab downloads use matching release tags with or without a leading v, falling back to the latest release only when its version matches. A custom feed must offer the requested version and checksum. Nexus and local packages need manual ZIPs. A malformed optional update source is dropped on manual import. Automatic downloads still require matching source metadata. No new fields are required.
+
+The optional profile ZIP contains profile.json and individual mod ZIPs for unavailable downloads. Each mod ZIP reconstructs mod.json, icon.png when present and all managed plugin files. It excludes the loader and config files. The profile JSON can include complete saved UTF-8 files named in configs, except BepInEx.cfg. Keep secrets outside shareable configs. Settings are applied only for files declared by the matching installed package.
+
 ## Updates
 
 ### Manual ZIPs

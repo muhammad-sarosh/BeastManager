@@ -103,7 +103,12 @@ def unpack(raw, expected=None):
             m=validate(json.loads(z.read('mod.json')))
             check(isinstance(m.get('description',''),str) and len(m.get('description',''))<=300,'Invalid description')
         else: raise ValueError('A root mod.json is required')
-        source(m)
+        # A broken optional update source must not block a trusted manual import.
+        # Automated downloads still require an exact source match after unpacking.
+        try:
+            source(m)
+        except (KeyError, TypeError, ValueError, AttributeError):
+            m.pop('updates',None)
         m.pop('iconHash',None)
         if 'icon.png' in z.namelist():
             icon=z.read('icon.png')
@@ -355,7 +360,7 @@ class Manager:
         check(old['game']==str(self.game) and self.snapshot(after)==after,'Files changed since backup')
         self.s=old
         self.commit(before)
-    def apply(self,enable_loader=False,extra=None,approved=None):
+    def apply(self,enable_loader=False,extra=None,approved=None,expected_configs=None):
         wanted=self.plan()
         changes=extra or {}
         paths=set(wanted)|set(self.s['owned'])
@@ -377,6 +382,7 @@ class Manager:
                 check(count,'Unknown Doorstop configuration')
                 changes[n]=self.blob(b)
             else: raise ValueError('Install BepInEx first.')
+        observed.update(expected_configs or {})
         self.commit(changes,observed,approved)
     def framework(self):
         b=(RESOURCES/'loader.zip').read_bytes()

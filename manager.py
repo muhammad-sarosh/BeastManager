@@ -1,5 +1,8 @@
 from engine import *
 import self_update
+import sharing
+import copy
+from PySide6.QtWidgets import QCheckBox
 from scrolling import AutoScroll, space_scrollbar
 from config_page import ConfigPage
 from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QLabel,QPushButton,QVBoxLayout,QHBoxLayout,QFrame,QComboBox,QLineEdit,QScrollArea,QMessageBox,QInputDialog,QFileDialog,QDialog,QPlainTextEdit)
@@ -367,15 +370,108 @@ class Window(QMainWindow):
         if not old: self.m.active.append(k)
         self.apply(conflicts)
     def manual(self):
-        p=QFileDialog.getOpenFileName(self,'Import mod',str(ROOT),'Mod packages (*.zip)')[0]
-        if p: self.import_zip(Path(p))
+        paths=QFileDialog.getOpenFileNames(self,'Import mods or bundle',str(ROOT),'Mod packages (*.zip)')[0]
+        if paths: self.import_paths([Path(p) for p in paths])
+
+    def import_paths(self,paths):
+        if self.share_busy(): return
+        if len(paths)==1 and paths[0].suffix.lower()=='.json':
+            self.open_profile(paths[0])
+            return
+        jobs=list(sharing.pending(self.m))
+        if len(paths)==1:
+            with zipfile.ZipFile(paths[0]) as z:
+                if 'profile.json' in z.namelist() and 'mod.json' not in z.namelist():
+                    self.open_profile(paths[0])
+                    return
+                if 'mod.json' in z.namelist() and not jobs:
+                    self.import_zip(paths[0])
+                    return
+        batch=sharing.inspect_batch(paths)
+        options=[]
+        for job in jobs:
+            if set(batch).intersection(sharing.missing(self.m,job)):
+                options.append(('Pending · '+job['name'],job))
+        if len(paths)==1 and not options and len(batch)==1:
+            with zipfile.ZipFile(paths[0]) as z:
+                if 'mod.json' in z.namelist():
+                    self.import_zip(paths[0])
+                    return
+        options.append(('Create a new profile',None))
+        options.extend(('Add to '+name,name) for name in self.m.s['profiles'])
+        dialog=QDialog(self)
+        dialog.setWindowTitle('Import mods')
+        dialog.resize(590,450)
+        l=box(dialog,24,22,14)
+        l.addWidget(label('Import mods',22,bold=True))
+        picker=QComboBox()
+        picker.addItems([text for text,_ in options])
+        row(l,label('Destination'),picker)
+        field=QLineEdit()
+        field.setPlaceholderText('Enter a unique profile name')
+        l.addWidget(field)
+        area=QScrollArea()
+        area.setWidgetResizable(True)
+        body=QWidget()
+        area.setWidget(body)
+        cards=box(body,0,0,8)
+        space_scrollbar(area,cards)
+        statuses={}
+        for key,(meta,_) in batch.items():
+            card=QFrame()
+            card.setObjectName('card')
+            parts=box(card,14,12,5)
+            title=label(meta['name']+'   v'+meta['version'],15,bold=True)
+            title.setWordWrap(True)
+            parts.addWidget(title)
+            status=label('',13,'#cec5dc')
+            status.setWordWrap(True)
+            statuses[key]=status
+            parts.addWidget(status)
+            cards.addWidget(card)
+        cards.addStretch()
+        l.addWidget(area,1)
+        hint=label('',13,'#ffc781')
+        hint.setWordWrap(True)
+        l.addWidget(hint)
+        confirm=btn('Import',dialog.accept,'primary')
+        row(l,None,btn('Cancel',dialog.reject),confirm)
+        def refresh():
+            target=options[picker.currentIndex()][1]
+            pending=isinstance(target,dict)
+            field.setVisible(target is None)
+            confirm.setEnabled(target is not None or bool(field.text().strip() and field.text().strip() not in self.m.s['profiles']))
+            confirm.setText('Add matching ZIPs' if pending else 'Import & activate')
+            for key,(meta,_) in batch.items():
+                old=self.m.s['mods'].get(key)
+                status=homepage(source(meta)) or 'Local ZIP'
+                if pending and key not in sharing.missing(self.m,target):
+                    status='Skip · not required'
+                elif old:
+                    status+='  ·  Replaces v'+old['version']+' across profiles'
+                statuses[key].setText(key+'   ·   '+status)
+            hint.setText('Only matching builds will be staged. Review before activating.' if pending else
+                'Only install trusted mods. They run with your permissions. This activates the selected profile, keeps its other mods and installs BepInEx if needed. Versions are shared across profiles.')
+        picker.currentIndexChanged.connect(refresh)
+        field.textChanged.connect(refresh)
+        refresh()
+        if not dialog.exec(): return
+        target=options[picker.currentIndex()][1]
+        if isinstance(target,dict):
+            self.add_shared(target,paths)
+        else:
+            sharing.install_batch(self.m,paths,batch,target or field.text().strip(),target is None)
+            self.draw('Profiles')
+
     def dragEnterEvent(self,e):
         urls=e.mimeData().urls()
-        if not self.busy and not self.deploying and len(urls)==1 and urls[0].isLocalFile() and urls[0].toLocalFile().lower().endswith('.zip'):
+        suffixes=('.zip','.json') if len(urls)==1 else ('.zip',)
+        if not self.busy and not self.deploying and urls and all(u.isLocalFile() and u.toLocalFile().lower().endswith(suffixes) for u in urls):
             e.acceptProposedAction()
     def dropEvent(self,e):
         if not self.busy and not self.deploying:
-            self.run(lambda:self.import_zip(Path(e.mimeData().urls()[0].toLocalFile())))
+            self.run(lambda:self.import_paths([Path(u.toLocalFile()) for u in e.mimeData().urls()]))
+
     def releases(self):
         return {k:r for k,r in self.available.items() if k in self.m.s['mods']
                 and self.m.s['mods'][k]['version']==r['previous'] and source(self.m.s['mods'][k])==r['source']}
@@ -527,6 +623,8 @@ class Window(QMainWindow):
         t=label('Profiles share installed versions and settings. Unmanaged plugins stay active.',14,'#c3bbcf')
         t.setWordWrap(True)
         l.addWidget(t)
+        for job in sharing.pending(self.m):
+            self.pending_panel(job)
         for k,a in self.m.s['profiles'].items():
             panel=self.panel()
             current=k==self.m.s['current']
@@ -572,24 +670,216 @@ class Window(QMainWindow):
         return {k:self.m.s['mods'][k]['version'] for k in self.m.active}
     def party(self):
         return {k:v for k,v in self.profile().items() if self.m.s['mods'][k]['scope']=='everyone'}
+    def share_dialog(self,title,description,lines,action,option=None,checked=True,name=None):
+        dialog=QDialog(self)
+        dialog.setWindowTitle(title)
+        dialog.resize(660,590)
+        l=box(dialog,24,22,14)
+        l.addWidget(label(title,22,bold=True))
+        hint=label(description,14,'#cec5dc')
+        hint.setWordWrap(True)
+        l.addWidget(hint)
+        if name is not None:
+            field=QLineEdit(name)
+            field.setPlaceholderText('New profile name')
+            row(l,label('Profile name'),field)
+        area=QScrollArea()
+        area.setWidgetResizable(True)
+        body=QWidget()
+        area.setWidget(body)
+        items=box(body,0,0,8)
+        space_scrollbar(area,items)
+        for heading,detail,warn in lines:
+            card=QFrame()
+            card.setObjectName('card')
+            c=box(card,14,12,5)
+            for text,size,color in [(heading,15,'#f6f2fa'),(detail,13,'#ffc781' if warn else '#bfb6d0')]:
+                line=label(text,size,color,size==15)
+                line.setWordWrap(True)
+                line.setTextInteractionFlags(Qt.TextSelectableByMouse)
+                c.addWidget(line)
+            items.addWidget(card)
+        items.addStretch()
+        l.addWidget(area,1)
+        if option:
+            toggle=QCheckBox(option)
+            toggle.setChecked(checked)
+            l.addWidget(toggle)
+        confirm=btn(action,dialog.accept,'primary')
+        if name is not None:
+            def validate_name():
+                valid=bool(field.text().strip()) and field.text().strip() not in self.m.s['profiles']
+                confirm.setEnabled(valid)
+                field.setToolTip('' if valid else 'Choose a unique profile name')
+            field.textChanged.connect(validate_name)
+            validate_name()
+        row(l,None,btn('Cancel',dialog.reject),confirm)
+        if dialog.exec():
+            return (field.text().strip() if name is not None else None,
+                    toggle.isChecked() if option else False)
+
+    def share_busy(self):
+        if self.busy:
+            QMessageBox.information(self,'Profiles','Please wait for the current check to finish.')
+        return self.busy
+
     def export(self):
-        p=QFileDialog.getSaveFileName(self,'Share profile',str(ROOT/'profile.json'),'JSON (*.json)')[0]
-        if p: atomic(Path(p),json.dumps(dict(name=self.m.s['current'],mods=self.profile(),party=self.party()),indent=2).encode())
+        if self.share_busy(): return
+        m=self.m
+        lines=[]
+        for k in m.active:
+            mod=m.s['mods'][k]
+            files=[n for n in mod.get('configs',[]) if m.path(sharing.CONFIG+n).is_file()]
+            lines.append((mod['name']+'   v'+mod['version'],', '.join(files) or 'No saved config',False))
+        result=self.share_dialog('Share '+m.s['current'],
+            'BeastManager will check each download before saving. Shared settings include complete config files. Review them for private values first.',
+            lines,'Check downloads','Include saved mod settings',True)
+        if not result: return
+        doc=sharing.export(m,result[1])
+        def save(pair):
+            _,errors=pair
+            lines=[(doc['names'][k]+'   v'+v,errors.get(k,'Verified download'),k in errors) for k,v in doc['mods'].items()]
+            choice=self.share_dialog('Export profile',
+                (f'Automatic download unavailable for {len(errors)}. Only redistribute mods you have permission to share. '
+                 'Include them below to send one ZIP with the profile and missing mods. Otherwise, send just the JSON.'
+                 if errors else 'All downloads verified. Send the profile JSON to your friend.'),
+                lines,'Save profile','Include unavailable mods in one profile ZIP' if errors else None,False)
+            if not choice: return
+            filename,kind=('profile.zip','Profile bundle (*.zip)') if choice[1] else ('profile.json','JSON (*.json)')
+            path=QFileDialog.getSaveFileName(self,'Share profile',str(ROOT/filename),kind)[0]
+            if not path: return
+            if choice[1]:
+                sharing.bundle(m,errors,Path(path),doc)
+            else:
+                atomic(Path(path),sharing.encode(doc))
+        self.background(lambda:sharing.resolve(doc,doc['mods']),save)
+        self.setWindowTitle('BeastManager — Verifying profile downloads…')
+
     def loadprofile(self,compare_only):
-        p=QFileDialog.getOpenFileName(self,'Open profile',str(ROOT),'JSON (*.json)')[0]
-        if not p: return
-        v=json.loads(Path(p).read_bytes())
+        if self.share_busy(): return
+        p=QFileDialog.getOpenFileName(self,'Open profile',str(ROOT),'Profiles (*.json *.zip)')[0]
+        if p: self.open_profile(Path(p),compare_only)
+
+    def open_profile(self,path,compare_only=False):
+        doc,embedded=sharing.open_profile(path)
         if compare_only:
-            diff=compare(self.party(),v['party'])
+            diff=compare(self.party(),doc['party'])
             QMessageBox.information(self,'Managed mods • yours / theirs','\n'.join(diff) or 'Required versions match.')
             return
-        missing=[k+' '+ver for k,ver in v['mods'].items() if self.m.s['mods'].get(k,{}).get('version')!=ver]
-        check(not missing,'Install these versions first:\n'+'\n'.join(missing))
-        k,ok=QInputDialog.getText(self,'Import','New profile name',text=str(v['name']))
-        if ok:
-            check(k.strip() and k not in self.m.s['profiles'],'Choose a unique name.')
-            self.m.s['profiles'][k]=list(v['mods'])
-            self.switch(k)
+        name=doc['name']
+        i=2
+        reserved=set(self.m.s['profiles']) | {j['name'] for j in sharing.pending(self.m)}
+        while name in reserved:
+            name=f"{doc['name']} ({i})"
+            i+=1
+        job=dict(id=uuid.uuid4().hex+'.json',doc=doc,name=name,settings=True,staged={},errors={})
+        if doc.get('format',1)==1 and not doc['settings'] and not sharing.missing(self.m,job):
+            name,ok=QInputDialog.getText(self,'Import','New profile name',text=name)
+            if ok:
+                job['name']=name
+                sharing.activate(self.m,job)
+                self.draw('Profiles')
+            return
+        self.review(job,path,embedded)
+
+    def pending_panel(self,job):
+        panel=self.panel()
+        missing=sharing.missing(self.m,job)
+        row(panel,label(job['name'],17,bold=True),None,
+            label(f'{len(missing)} missing' if missing else ('Needs attention' if job.get('failure') else 'Ready to activate'),13,'#ffc781'))
+        for key in missing:
+            self.divider(panel)
+            doc=job['doc']
+            reason=job['errors'].get(key) or sharing.reason(doc,key) or 'Download needed'
+            info=label(doc.get('names',{}).get(key,key)+'   v'+doc['mods'][key]+'   ·   '+reason,13,'#cec5dc')
+            info.setWordWrap(True)
+            src=sharing.origin(doc,key)
+            if src.get('provider')=='nexus':
+                row(panel,info,None,btn('Nexus Mods ↗',lambda u=src:QDesktopServices.openUrl(QUrl(homepage(u)))))
+            else:
+                panel.addWidget(info)
+        if job.get('failure'):
+            error=label(job['failure'],13,'#ffc781')
+            error.setWordWrap(True)
+            panel.addWidget(error)
+        def discard():
+            if ask('Discard this pending profile? Installed mods will stay in place.'):
+                (self.m.base/'pending'/job['id']).unlink()
+                self.draw()
+        actions=row(panel,btn('Discard',discard),None)
+        if missing:
+            actions.addWidget(btn('Add ZIPs',lambda:self.add_shared(job)))
+        actions.addWidget(btn('Review & retry' if missing else 'Review & activate',lambda:self.review(job),'primary'))
+
+    def add_shared(self,job,paths=None):
+        if self.share_busy(): return
+        if paths is None:
+            files=QFileDialog.getOpenFileNames(self,'Add missing mods or bundle',str(ROOT),'ZIP (*.zip)')[0]
+            if not files: return
+            paths=[Path(f) for f in files]
+        errors=sharing.manual(self.m,job,paths)
+        sharing.save_job(self.m,job)
+        self.draw('Profiles')
+        if errors: QMessageBox.warning(self,'Skipped packages','\n'.join(errors[:10]))
+        if not sharing.missing(self.m,job): self.review(job)
+
+    def review(self,job,path=None,embedded=None):
+        embedded=embedded or {}
+        if self.share_busy(): return
+        m=self.m
+        job=copy.deepcopy(job)
+        doc=job['doc']
+        missing=sharing.missing(m,job)
+        lines=[]
+        for key,v in doc['mods'].items():
+            installed=m.s['mods'].get(key)
+            manual=sharing.reason(doc,key)
+            if key in job['staged']:
+                meta,_=unpack(m.read(job['staged'][key]))
+                detail='Staged ZIP · '+(homepage(source(meta)) or 'Local package')
+            elif key not in missing:
+                detail='Already installed'
+            elif key in embedded:
+                detail='Included in profile ZIP'
+                manual=''
+            else:
+                detail=manual or 'Download · '+homepage(sharing.origin(doc,key))
+            if installed and (key in missing or key in job['staged']):
+                detail+=' · Replaces installed v'+installed['version']+' across all profiles'
+            if doc['settings'].get(key):
+                detail+='\nSettings: '+', '.join(doc['settings'][key])
+            title=doc.get('names',{}).get(key,key)
+            if title!=key: detail=key+'   ·   '+detail
+            lines.append((title+'   v'+v,detail,bool(installed and key in missing) or bool(manual and key in missing)))
+        warning='Only accept trusted profiles and sources. Mods run with your permissions. Versions and settings are shared across profiles. Missing mods keep this import pending.'
+        if doc['mods'] and not (m.game/'BepInEx/core/BepInEx.Core.dll').exists():
+            warning+=' The bundled BepInEx loader will be installed.'
+        result=self.share_dialog('Import profile',warning,lines,
+            'Import & activate' if not missing else 'Start import',
+            'Apply shared settings and replace matching config files' if doc['settings'] else None,
+            job['settings'],job['name'])
+        if not result: return
+        job['name'],job['settings']=result
+        def finish(pair):
+            staged,errors=pair
+            job['staged'].update(staged)
+            job['errors']=errors
+            job.pop('failure',None)
+            sharing.save_job(m,job)
+            if not sharing.missing(m,job):
+                try:
+                    sharing.activate(m,job)
+                except Exception as exc:
+                    job['failure']=str(exc)
+                    sharing.save_job(m,job)
+                    raise
+                (m.base/'pending'/job['id']).unlink()
+            self.draw('Profiles')
+        if missing:
+            self.background(lambda:sharing.import_sources(m,doc,missing,path,embedded),finish)
+            self.setWindowTitle('BeastManager — Downloading profile mods…')
+        else:
+            finish(({},{}))
     def settings(self):
         l=self.list
         flag=ROOT/'data/no-startup-check'
