@@ -1,4 +1,4 @@
-"""Portable Windows updates. Run the verified new build from staging while replacing locked files."""
+"""Portable Windows and AppImage updates. Run the verified new build from staging while replacing locked files."""
 import hashlib
 import json
 import os
@@ -11,7 +11,7 @@ import time
 import uuid
 import zipfile
 
-from engine import ROOT, APP_VERSION, VER, check, download, version, build_opener, Redirect
+from engine import APPIMAGE, native_env, release_name, ROOT, APP_VERSION, VER, check, download, version, build_opener, Redirect
 
 FILES = ('_internal', 'assets/beastmanager.png', 'assets/library.png', 'README.md',
          'MODDING.md', 'loader.zip', 'loader.sha256')
@@ -39,19 +39,19 @@ def unpack(archive, folder, v):
 
 
 def prepare(v, report):
-    check(sys.platform=='win32' and getattr(sys,'frozen',False),
-          'In-app updates require the packaged Windows app. Update source builds with Git.')
+    check((sys.platform=='win32' or APPIMAGE) and getattr(sys,'frozen',False),
+          'In-app updates require the Windows build or Linux AppImage. Update source builds with Git.')
     check(version(v)>version(APP_VERSION), 'Already up to date')
     info = json.loads(download('https://api.github.com/repos/muhammad-sarosh/BeastManager/releases/latest', 2_000_000))
     check(info['tag_name']=='v'+v and not info.get('draft') and not info.get('prerelease'),
           'The release changed. Check for updates again.')
-    name = f'BeastManager-{v}-Windows.zip'
+    name = release_name(v)
     asset = next((a for a in info['assets'] if a['name']==name), {})
     digest = asset.get('digest') or ''
     check(re.fullmatch('sha256:[0-9a-f]{64}', digest), 'Missing GitHub checksum')
     size = asset['size']
     check(0<size<=300_000_000, 'Unexpected download size')
-    stage = ROOT/('.beast-update-'+uuid.uuid4().hex)
+    stage = (APPIMAGE.parent if APPIMAGE else ROOT)/('.beast-update-'+uuid.uuid4().hex)
     stage.mkdir()
     try:
         archive = stage/'update.zip'
@@ -65,6 +65,9 @@ def prepare(v, report):
                 report(f'Downloading {dst.tell()*100//size}%')
         check(archive.stat().st_size==size and 'sha256:'+h.hexdigest()==digest, 'Update checksum failed')
         report('Preparing restart…')
+        if APPIMAGE:
+            archive.chmod(0o755)
+            return archive
         exe = unpack(archive, stage/f'BeastManager-{v}', v)
         archive.unlink()
         return exe
@@ -146,3 +149,45 @@ def ready(name):
     check(stage.resolve()==stage and (stage/'backup').is_dir(), 'Invalid backup')
     (stage/'ready').touch()
     QTimer.singleShot(2500,lambda:shutil.rmtree(stage,ignore_errors=True))
+
+
+def install_image(downloaded, lock):
+    """Exchange files on the same volume. Keep the old inode until startup succeeds."""
+    stage=downloaded.parent
+    backup=stage/'previous.AppImage'
+    try:
+        try:
+            os.link(APPIMAGE,backup)
+        except OSError:
+            shutil.copy2(APPIMAGE,stage/'copy')
+            (stage/'copy').rename(backup)
+        downloaded.replace(APPIMAGE)
+        lock.unlock()
+        # The original launch may have used the no-FUSE fallback.
+        child=subprocess.Popen([str(APPIMAGE),'--appimage-extract-and-run','--image-updated',stage.name],
+                               env=native_env())
+        for _ in range(450):
+            if (stage/'ready').exists():
+                shutil.rmtree(stage,ignore_errors=True)
+                return
+            if child.poll() is not None:
+                break
+            time.sleep(.1)
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+        raise RuntimeError('AppImage could not start. Restoring the previous version.')
+    except Exception:
+        if backup.exists():
+            backup.replace(APPIMAGE)
+        if not lock.isLocked():
+            lock.tryLock(5000)
+        shutil.rmtree(stage,ignore_errors=True)
+        raise
+
+
+def image_ready(name):
+    check(re.fullmatch(STAGE,name),'Invalid update directory')
+    stage=APPIMAGE.parent/name
+    check(stage.resolve()==stage and (stage/'previous.AppImage').is_file(),'Invalid update backup')
+    (stage/'ready').touch()

@@ -75,7 +75,19 @@ with tempfile.TemporaryDirectory(dir=ui.ROOT/'.build') as temp:
         with patch.object(ui.QInputDialog,'getText',return_value=('Solo',True)):
             w.duplicate()
         assert w.m.s['current']=='Solo'
-        w.toggle('demo')
+        w.draw('Library')
+        toggle=next(b for b in w.centralWidget().findChildren(ui.QPushButton) if 'Enabled' in b.text())
+        toggle.click()
+        assert w.deploying and toggle.text()=='Disabled' and w.count.text()=='0 enabled'
+        from PySide6.QtTest import QTest
+        while w.deploying: QTest.qWait(10)
+        with patch.object(w.m,'apply',side_effect=ValueError('Game open')), patch.object(ui.QMessageBox,'warning') as warning:
+            toggle.click()
+            assert 'Enabled' in toggle.text() and w.count.text()=='1 enabled'
+            assert not w.close()
+            while w.deploying: QTest.qWait(10)
+            assert warning.called and toggle.text()=='Disabled' and w.count.text()=='0 enabled'
+        w.draw('Profiles')
         assert not (root/plugin).exists()
         assert all(b.text()!='Active' for b in w.centralWidget().findChildren(ui.QPushButton))
         next(b for b in w.centralWidget().findChildren(ui.QPushButton) if b.text()=='Activate').click()

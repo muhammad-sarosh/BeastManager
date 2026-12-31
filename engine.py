@@ -7,7 +7,26 @@ GAME_BUILD = 27542405
 RELEASE_PAGE = 'https://github.com/muhammad-sarosh/BeastManager/releases/latest'
 
 ROOT = Path(sys.executable if getattr(sys,'frozen',False) else __file__).resolve().parent
+RESOURCES = ROOT
+APPIMAGE = None
+if sys.platform=='linux' and getattr(sys,'frozen',False) and os.getenv('APPIMAGE'):
+    APPIMAGE = Path(os.environ['APPIMAGE']).resolve()
+    ROOT = Path(os.environ.get('XDG_DATA_HOME') or Path.home()/'.local/share')/'BeastManager'
+    ROOT.mkdir(parents=True,exist_ok=True)
 DATA = ROOT/'data'
+
+def release_name(v):
+    suffix='Linux-x86_64.AppImage' if APPIMAGE else 'Windows.zip'
+    return f'BeastManager-{v}-{suffix}'
+
+def native_env():
+    env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT='1')
+    if sys.platform=='linux' and getattr(sys,'frozen',False):
+        for key in ('APPDIR','APPIMAGE','QT_PLUGIN_PATH','QML2_IMPORT_PATH','QT_QPA_PLATFORM_PLUGIN_PATH','LD_LIBRARY_PATH'):
+            env.pop(key,None)
+        if env.get('LD_LIBRARY_PATH_ORIG'):
+            env['LD_LIBRARY_PATH']=env['LD_LIBRARY_PATH_ORIG']
+    return env
 
 PL = 'BepInEx/plugins/'
 VER = r'\d+\.\d+\.\d+'
@@ -16,7 +35,7 @@ def check(ok,msg):
     if not ok: raise ValueError(msg)
 
 def detect():
-    roots = [Path.home()/'.steam/steam', Path.home()/'.local/share/Steam']
+    roots = [Path.home()/'.steam/steam', Path.home()/'.local/share/Steam', Path.home()/'.var/app/com.valvesoftware.Steam/.local/share/Steam']
     if os.name=='nt':
         import winreg
         try:
@@ -143,13 +162,13 @@ def version(v):
     return tuple(map(int,v.split('.')))
 
 def latest_manager():
-    """Only advertise official stable releases with a downloadable Windows build."""
+    """Only advertise official stable releases with a compatible build."""
     data=json.loads(download('https://api.github.com/repos/muhammad-sarosh/BeastManager/releases/latest',2_000_000))
     if data.get('draft') or data.get('prerelease'): return None
     v=data['tag_name'].removeprefix('v')
     if version(v)<=version(APP_VERSION): return None
-    check(any(a['name']==f'BeastManager-{v}-Windows.zip' for a in data['assets']),
-          'The latest release has no Windows ZIP yet')
+    check(any(a['name']==release_name(v) for a in data['assets']),
+          'The latest release has no compatible download yet')
     return v
 
 def latest(m):
@@ -197,7 +216,12 @@ def vanilla():
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER,r'Software\Valve\Steam') as key:
             steam=winreg.QueryValueEx(key,'SteamExe')[0]
-    subprocess.Popen([steam,'-applaunch','3569420','--doorstop-enabled','false'])
+    args=[steam]
+    if sys.platform=='linux':
+        import shutil
+        if not shutil.which('steam') and shutil.which('flatpak'):
+            args=['flatpak','run','com.valvesoftware.Steam']
+    subprocess.Popen(args+['-applaunch','3569420','--doorstop-enabled','false'],env=native_env())
 
 def compare(local,remote):
     return [k+'   '+local.get(k,'missing')+' / '+remote.get(k,'missing')
@@ -251,7 +275,14 @@ class Manager:
         if os.name=='nt':
             running=b'chainedbeasts.exe' in subprocess.check_output(['tasklist','/FI','IMAGENAME eq ChainedBeasts.exe'],creationflags=0x08000000).lower()
         else:
-            running=any('chainedbeasts' in p.read_text(errors='ignore').lower() for p in Path('/proc').glob('[0-9]*/comm') if p.exists())
+            running=False
+            for path in Path('/proc').glob('[0-9]*/comm'):
+                try:
+                    if 'chainedbeasts' in path.read_text(errors='ignore').lower():
+                        running=True
+                        break
+                except (FileNotFoundError,PermissionError,ProcessLookupError):
+                    continue
         check(not running,'Close Chained Beasts first.')
         check(sha((self.game/'GameAssembly.dll').read_bytes())=='aaf09f7000da65742bf7f26cccbb64d77dfdfcf829e373ce1f238598d111b1b3','Requires Steam build 27542405.')
         check(sha((self.game/'ChainedBeasts_Data/il2cpp_data/Metadata/global-metadata.dat').read_bytes())=='2eb1233fc429842679c84c427a8e64a2da27ab8ccd289af41f5ac58c96ff35bf','Game metadata mismatch')
@@ -348,8 +379,8 @@ class Manager:
             else: raise ValueError('Install BepInEx first.')
         self.commit(changes,observed,approved)
     def framework(self):
-        b=(ROOT/'loader.zip').read_bytes()
-        check(sha(b)==(ROOT/'loader.sha256').read_text().strip(),'Invalid loader archive')
+        b=(RESOURCES/'loader.zip').read_bytes()
+        check(sha(b)==(RESOURCES/'loader.sha256').read_text().strip(),'Invalid loader archive')
         changes={}
         with zipfile.ZipFile(io.BytesIO(b)) as z:
             for n in z.namelist():

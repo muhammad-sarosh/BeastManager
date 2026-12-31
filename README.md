@@ -1,10 +1,20 @@
 # BeastManager for Chained Beasts
 
-[Download BeastManager for Windows](https://github.com/muhammad-sarosh/BeastManager/releases/latest) and check the release notes for the supported Chained Beasts build and bundled BepInEx loader.
+[Download BeastManager for Windows or Linux](https://github.com/muhammad-sarosh/BeastManager/releases/latest) and check the release notes for the supported Chained Beasts build and bundled BepInEx loader.
 
 ![BeastManager Library with Loadout Presets and Couch Online enabled](assets/library.png)
 
-Extract the complete Windows ZIP to a writable folder outside the game directory. Run the BeastManager executable from that folder. Close the game before changing mods.
+**Linux (x86-64)** — Download the AppImage from the release, save it in a writable folder and enable **Allow executing file as program** in its properties (or run `chmod +x BeastManager-*-Linux-x86_64.AppImage`). Open the AppImage. Python is bundled. Use a modern desktop distribution with glibc at least 2.39, such as Ubuntu 24.04. If FUSE is unavailable, run the AppImage with `--appimage-extract-and-run`.
+
+Run the Windows game in Steam using Proton. Copy the launch option in **Settings → Steam Play / Proton** to the game's Steam properties under **General → Launch Options**.
+
+```
+WINEDLLOVERRIDES="winhttp.dll=n,b" %command%
+```
+
+The AppImage keeps profiles and mod storage in `~/.local/share/BeastManager/data` (or under `$XDG_DATA_HOME`). If Steam detection misses a library, select the folder containing `ChainedBeasts.exe` in Settings.
+
+**Windows** — Extract the complete Windows ZIP to a writable folder outside the game directory. Run the BeastManager executable from that folder. Close the game before changing mods.
 
 **Upgrading manually from an older build?** Close BeastManager, back up its `data` folder and copy that folder beside the new executable before launching it. Keep a backup outside the build directory if you build from source.
 
@@ -29,9 +39,13 @@ Duplicate a profile, rename it and toggle mods in Library. Export shares JSON wi
 
 Read the [BeastManager mod author guide](MODDING.md) for a working package layout, manifest examples, multiplayer and dependency rules, update providers, and a release checklist.
 
+## Scrolling and mod changes
+
+Middle-click a scrollable panel and move vertically to scroll. Click again or press Escape to stop. You can also hold the middle button, move and release. The toggle and enabled count update immediately. If deployment fails, the previous state returns with an explanation.
+
 ## Managing updates
 
-BeastManager checks for updates to itself and your installed mods at startup unless you turn this off in Settings. On Windows, choose **Update to** in the sidebar and confirm. BeastManager downloads the stable release from GitHub, verifies its SHA-256 checksum and restarts in place. The original executable name stays the same for shortcuts. Check the sidebar for the running version. **Check updates** also reports provider errors. Confirm downloads individually or use **Update all** for direct downloads. For local or Nexus mods, download the new ZIP and import it with the same mod ID. Updates apply across profiles.
+BeastManager checks for updates to itself and your installed mods at startup unless you turn this off in Settings. In the Windows build or Linux AppImage, choose **Update to** in the sidebar and confirm. BeastManager downloads the stable release from GitHub, verifies its SHA-256 checksum and restarts in place. The original executable name stays the same for shortcuts. Check the sidebar for the running version. **Check updates** also reports provider errors. Confirm downloads individually or use **Update all** for direct downloads. For local or Nexus mods, download the new ZIP and import it with the same mod ID. Updates apply across profiles.
 
 ## Development
 
@@ -39,4 +53,4 @@ Build.ps1 uses Python, a project-local virtual environment, Qt for Python and Py
 
 Run `python -B test_manager.py`, `python -B test_ui.py` and `python -B test_release.py` in the project environment after bundling, with the supported game installed and closed. Tests copy two files from the detected game into a disposable folder and exercise deployment there. Run manager.py --preview for a hidden UI smoke test.
 
-Linux is experimental. Copy the source, loader.zip and loader.sha256 together, install Qt for Python and run python manager.py. Use the Windows game in Proton with Steam launch options WINEDLLOVERRIDES="winhttp.dll=n,b" %command%. No Linux binary is included.
+For Linux builds, run `bash build_linux.sh` on x86-64 Linux with the same verified loader files. Use Python 3.12 with PySide6 Essentials 6.9.3 and PyInstaller 6.22.3, curl, binutils, squashfs-tools and the Qt XCB dependencies installed. The script verifies the AppImage runtime checksum and writes the image and checksum to `dist`. If the upstream continuous runtime changes, review it before updating the pinned hash.

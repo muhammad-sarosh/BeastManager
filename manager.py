@@ -1,5 +1,6 @@
 from engine import *
 import self_update
+from scrolling import AutoScroll, space_scrollbar
 from config_page import ConfigPage
 from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QLabel,QPushButton,QVBoxLayout,QHBoxLayout,QFrame,QComboBox,QLineEdit,QScrollArea,QMessageBox,QInputDialog,QFileDialog,QDialog,QPlainTextEdit)
 from PySide6.QtGui import QPainter,QColor,QPolygon,QLinearGradient,QIcon,QPixmap,QDesktopServices,QPen
@@ -126,7 +127,7 @@ class Banner(QFrame):
         p.end()
 
 class Worker(Thread):
-    """Network reads only. The GUI thread owns all state and file changes."""
+    """Run blocking work without touching widgets."""
     def __init__(self,fn):
         super().__init__(daemon=True)
         self.fn=fn
@@ -162,11 +163,12 @@ class Window(QMainWindow):
         self.worker.start()
         QTimer.singleShot(80,self.finished)
     progress=None
+    deploying=False
     def finished(self):
         if self.progress:
             self.upgrade_button.setText(self.progress)
         if self.callback is None: return
-        if self.worker.is_alive():
+        if self.deploying or self.worker.is_alive():
             QTimer.singleShot(80,self.finished)
             return
         if self.progress:
@@ -180,7 +182,7 @@ class Window(QMainWindow):
         if error: QMessageBox.warning(self,'Updates',error)
         else: self.run(lambda:self.callback(value))
     def closeEvent(self,e):
-        if self.progress:
+        if self.progress or self.deploying:
             e.ignore()
             return
         if isinstance(self.centralWidget(),ConfigPage) and not self.centralWidget().can_leave():
@@ -237,7 +239,7 @@ class Window(QMainWindow):
         main=QWidget()
         h.addWidget(main,1)
         l=box(main,32,28,20)
-        row(l,label(self.page,30,bold=True),None,btn('Check updates',self.updates),btn('＋  Import ZIP',self.manual))
+        row(l,label(self.page,30,bold=True),None,btn('Check updates',self.updates),btn('+  Import ZIP',self.manual))
         if self.page=='Library':
             banner=Banner()
             banner.setFixedHeight(178)
@@ -254,7 +256,8 @@ class Window(QMainWindow):
             search.setPlaceholderText('Search mods…')
             search.setFixedWidth(215)
             direct=[k for k,r in self.releases().items() if r['url']]
-            heading=row(l,label(f'{len(m.active)} enabled',18,bold=True),None,search)
+            self.count=label(f'{len(m.active)} enabled',18,bold=True)
+            heading=row(l,self.count,None,search)
             if len(direct)>1: heading.addWidget(btn('Update all',lambda:self.update(direct)))
         scroll=QScrollArea()
         scroll.setWidgetResizable(True)
@@ -262,6 +265,7 @@ class Window(QMainWindow):
         scroll.setWidget(body)
         l.addWidget(scroll)
         self.list=box(body,0,0)
+        space_scrollbar(scroll,self.list)
         if self.page=='Library':
             items=m.s['mods']
             cards=[(v['name'].lower(),self.card(k,v)) for k,v in items.items()]
@@ -296,7 +300,9 @@ class Window(QMainWindow):
         paths=[p for p in paths if p.is_file()]
         if paths:
             r.addWidget(btn('Configure',lambda:self.edit(paths[0],paths,v['name'])))
-        r.addWidget(btn('✓  Enabled' if active else 'Disabled',lambda:self.toggle(k),'on' if active else ''))
+        toggle=btn('✓  Enabled' if active else 'Disabled',lambda:self.toggle(k,toggle),'on' if active else '')
+        toggle.setFixedWidth(104)
+        r.addWidget(toggle)
         r.addWidget(btn('Remove',lambda:self.remove(k)))
         u=source(v)
         scope={'local':'Local only','everyone':'All players need this version','host':'Host only'}[v['scope']]
@@ -365,10 +371,10 @@ class Window(QMainWindow):
         if p: self.import_zip(Path(p))
     def dragEnterEvent(self,e):
         urls=e.mimeData().urls()
-        if not self.busy and len(urls)==1 and urls[0].isLocalFile() and urls[0].toLocalFile().lower().endswith('.zip'):
+        if not self.busy and not self.deploying and len(urls)==1 and urls[0].isLocalFile() and urls[0].toLocalFile().lower().endswith('.zip'):
             e.acceptProposedAction()
     def dropEvent(self,e):
-        if not self.busy:
+        if not self.busy and not self.deploying:
             self.run(lambda:self.import_zip(Path(e.mimeData().urls()[0].toLocalFile())))
     def releases(self):
         return {k:r for k,r in self.available.items() if k in self.m.s['mods']
@@ -396,7 +402,10 @@ class Window(QMainWindow):
         def report(text):
             self.progress=text
         def restart(exe):
-            self_update.launch(exe,'--finish-update',Path(sys.executable).name)
+            if APPIMAGE:
+                self_update.install_image(exe,lock)
+            else:
+                self_update.launch(exe,'--finish-update',Path(sys.executable).name)
             self.close()
         self.background(lambda:self_update.prepare(v,report),restart)
         self.setWindowTitle('BeastManager — Updating…')
@@ -437,11 +446,44 @@ class Window(QMainWindow):
             self.m.apply(True,extra=self.m.framework())
         else: self.m.apply(True)
         check(QDesktopServices.openUrl(QUrl('steam://rungameid/3569420')),'Steam could not open.')
-    def toggle(self,k):
-        a=self.m.active
-        if k in a: a.remove(k)
-        else: a.append(k)
-        self.apply()
+    def toggle(self,k,button):
+        if self.deploying: return
+        m=self.m
+        enable=k not in m.active
+        loader=enable and not (m.game/'BepInEx/core/BepInEx.Core.dll').exists()
+        self.deploying=True
+        if loader and not ask('Install the bundled BepInEx 6 loader with these mods?'):
+            self.deploying=False
+            return
+
+        def display(on,count):
+            button.setText('✓  Enabled' if on else 'Disabled')
+            button.setObjectName('on' if on else '')
+            button.style().unpolish(button)
+            button.style().polish(button)
+            self.count.setText(f'{count} enabled')
+
+        self.centralWidget().setEnabled(False)
+        display(enable,len(m.active)+(1 if enable else -1))
+        self.setWindowTitle('BeastManager — Applying changes…')
+        def deploy():
+            if enable: m.active.append(k)
+            else: m.active.remove(k)
+            m.apply(extra=m.framework() if loader else {})
+        job=Worker(deploy)
+        def complete():
+            if job.is_alive():
+                QTimer.singleShot(30,complete)
+                return
+            self.setWindowTitle('BeastManager — Chained Beasts')
+            self.centralWidget().setEnabled(True)
+            if job.error is not None:
+                self.m=Manager()
+                display(k in self.m.active,len(self.m.active))
+                QMessageBox.warning(self,'Could not change mod',job.error)
+            self.deploying=False
+        job.start()
+        QTimer.singleShot(30,complete)
     def remove(self,k):
         if ask('Remove '+k+' from every profile? Configuration and backup files will remain.'):
             for a in self.m.s['profiles'].values():
@@ -633,6 +675,7 @@ if __name__=='__main__':
         import ctypes
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('BeastManager.ChainedBeasts')
     app=QApplication([])
+    scrolling=AutoScroll(app)
     app.setApplicationName('BeastManager')
     app.setApplicationVersion(APP_VERSION)
     app.setStyle('Fusion')
@@ -652,6 +695,8 @@ if __name__=='__main__':
     window=Window()
     if '--preview' in sys.argv: window.setAttribute(Qt.WA_DontShowOnScreen)
     window.show()
+    if APPIMAGE and len(sys.argv)==3 and sys.argv[1]=='--image-updated':
+        self_update.image_ready(sys.argv[2])
     if len(sys.argv)==3 and sys.argv[1]=='--updated':
         self_update.ready(sys.argv[2])
     if '--preview' in sys.argv:

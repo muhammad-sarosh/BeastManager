@@ -50,6 +50,8 @@ def scroller(parent):
     scroll.setWidget(body)
     parent.addWidget(scroll,1)
     contents=layout(body,0,10)
+    from scrolling import space_scrollbar
+    space_scrollbar(scroll,contents)
     contents.scroll=scroll
     return contents
 
