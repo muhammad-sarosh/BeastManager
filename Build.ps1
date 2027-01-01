@@ -28,8 +28,11 @@ if ($env:MSVC_REDIST_DIR) {
 '1 ICON "assets/beastmanager.ico"' | Set-Content -Encoding ascii "$work/icon.rc"
 rc.exe /nologo "/fo$work/icon.res" "$work/icon.rc"
 if ($LASTEXITCODE) { throw 'Icon build failed' }
-rustc --edition 2024 native/launcher.rs -C "link-arg=$work/icon.res" -O -o "$root/$name.exe"
+rustc --edition 2024 native/launcher.rs -C "link-arg=$work/icon.res" -O -o "$work/$name.exe"
 if ($LASTEXITCODE) { throw 'Launcher build failed' }
+# rustc may emit a PDB next to the launcher. Only ship the executable.
+Copy-Item "$work/$name.exe" "$root/"
+$allowed = @("$name.exe",'assets/beastmanager.png','assets/library.png','loader.zip','loader.sha256','README.md','MODDING.md')
 Copy-Item assets/beastmanager.ico "$runtime/assets/"
 Copy-Item assets/beastmanager.png,assets/library.png "$root/assets/"
 Copy-Item loader.zip,loader.sha256,README.md,MODDING.md "$root/"
@@ -39,6 +42,10 @@ $stream = [IO.Compression.ZipFile]::Open("$work/build.zip",[IO.Compression.ZipAr
 try {
     foreach ($file in Get-ChildItem -LiteralPath $root -File -Recurse) {
         $entry = $file.FullName.Substring($work.Length+1).Replace('\','/')
+        $relative = $entry.Substring($name.Length+1)
+        if (!$relative.StartsWith('_internal/') -and $relative -cnotin $allowed) {
+            throw "Unexpected update file: $relative"
+        }
         [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($stream,$file.FullName,$entry) | Out-Null
     }
 } finally { $stream.Dispose() }
