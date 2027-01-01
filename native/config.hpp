@@ -254,7 +254,7 @@ void edit(Array paths, Str name, int index) {
         files->setToolTip(key);
         auto menu = new QMenu(files);
         for (int i = 0; i < paths.size(); i++)
-            menu->addAction(paths.at(i).toString(), center, [=, this] {
+            menu->addAction(paths.at(i).toString(), center, [=] {
                 if (i != index && leave())
                     run([&] { edit(paths, name, i); });
             });
@@ -288,7 +288,7 @@ void edit(Array paths, Str name, int index) {
         }
     };
     if (!fields.isEmpty())
-        header->addWidget(btn("Edit as text", [=, this] {
+        header->addWidget(btn("Edit as text", [=] {
             if (!ed->errors.isEmpty()) {
                 QMessageBox::warning(this, "Check settings",
                                      "Correct invalid values before switching to text mode.");
@@ -393,7 +393,7 @@ void edit(Array paths, Str name, int index) {
     footer->addWidget(btn("Cancel", back));
     ed->save = btn(
         "Save changes",
-        [=, this] {
+        [=] {
             if (commit(payload("saveConfig")))
                 draw();
         },

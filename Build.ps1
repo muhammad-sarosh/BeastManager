@@ -18,6 +18,13 @@ $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
 Copy-Item "$target/release/BeastManager.exe" $runtime
 & "$env:QT_ROOT/bin/windeployqt.exe" --release --no-translations "$runtime/BeastManager.exe"
 if ($LASTEXITCODE) { throw 'Qt deployment failed' }
+Copy-Item "$env:QT_ROOT/bin/../plugins/platforms/qoffscreen.dll" "$runtime/platforms/"
+# Support standalone MSVC toolchains without a registered Visual Studio install.
+if ($env:MSVC_REDIST_DIR) {
+    foreach ($dll in 'msvcp140','msvcp140_1','msvcp140_2','vcruntime140','vcruntime140_1') {
+        Copy-Item "$env:MSVC_REDIST_DIR/$dll.dll" $runtime
+    }
+}
 '1 ICON "assets/beastmanager.ico"' | Set-Content -Encoding ascii "$work/icon.rc"
 rc.exe /nologo "/fo$work/icon.res" "$work/icon.rc"
 if ($LASTEXITCODE) { throw 'Icon build failed' }
@@ -27,7 +34,7 @@ Copy-Item assets/beastmanager.ico "$runtime/assets/"
 Copy-Item assets/beastmanager.png,assets/library.png "$root/assets/"
 Copy-Item loader.zip,loader.sha256,README.md,MODDING.md "$root/"
 $zip = "$PWD/dist/$name-Windows.zip"
-Add-Type -AssemblyName System.IO.Compression.FileSystem
+Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem
 $stream = [IO.Compression.ZipFile]::Open("$work/build.zip",[IO.Compression.ZipArchiveMode]::Create)
 try {
     foreach ($file in Get-ChildItem -LiteralPath $root -File -Recurse) {

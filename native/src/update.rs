@@ -329,6 +329,29 @@ mod tests {
         assert!(unpack_windows(tmp.path(), "1.0.0", &bad).is_err());
         Ok(())
     }
+    #[cfg(windows)]
+    #[test]
+    fn failed_windows_update_restores_runtime() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        let stage = root.join(format!(".beast-update-{}", uuid::Uuid::new_v4().simple()));
+        let res = stage.join(format!("BeastManager-{VERSION}"));
+        let launcher = "BeastManager.exe";
+        atomic(&root.join(launcher), b"launcher")?;
+        atomic(&root.join("_internal/old.dll"), b"original")?;
+        atomic(&root.join("assets/beastmanager.png"), b"icon")?;
+        atomic(&root.join("data/state.json"), b"state")?;
+        atomic(&res.join("_internal/new.dll"), b"replacement")?;
+        // The missing icon fails after the runtime has been replaced.
+        assert!(finish(&res, launcher).is_err());
+        assert!(stage.join("backup").is_dir());
+        assert_eq!(fs::read(root.join("_internal/old.dll"))?, b"original");
+        assert!(!root.join("_internal/new.dll").exists());
+        assert_eq!(fs::read(root.join("assets/beastmanager.png"))?, b"icon");
+        assert_eq!(fs::read(root.join(launcher))?, b"launcher");
+        assert_eq!(fs::read(root.join("data/state.json"))?, b"state");
+        Ok(())
+    }
     #[cfg(unix)]
     #[test]
     fn failed_start() -> Result<()> {

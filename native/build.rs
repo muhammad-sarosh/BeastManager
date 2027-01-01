@@ -15,6 +15,8 @@ fn main() {
         .std("c++17")
         .include(&includes)
         .flag_if_supported("/utf-8")
+        .flag_if_supported("/Zc:__cplusplus")
+        .flag_if_supported("/permissive-")
         .flag_if_supported("-fPIC");
     for module in ["Core", "Gui", "Widgets", "Svg"] {
         cpp.include(includes.join(format!("Qt{module}")));
