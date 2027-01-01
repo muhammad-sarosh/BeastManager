@@ -1,0 +1,82 @@
+name: Native release builds
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            host: windows
+            arch: win64_msvc2022_64
+          - os: ubuntu-24.04
+            host: linux
+            arch: linux_gcc_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Get the pinned BepInEx bundle
+        shell: python
+        run: |
+          from pathlib import Path
+          from urllib.request import urlretrieve
+          from zipfile import ZipFile
+          import hashlib
+          url = 'https://github.com/muhammad-sarosh/BeastManager/releases/download/v1.4.0/BeastManager-1.4.0-Windows.zip'
+          urlretrieve(url, 'previous.zip')
+          with ZipFile('previous.zip') as archive:
+              loader = archive.read('BeastManager-1.4.0/loader.zip')
+          digest = hashlib.sha256(loader).hexdigest()
+          if digest != '4713d62ccd92b2e1ea7270b28bcd515e1b673557aa312a782ad1bffc1c0d1fdb':
+              raise ValueError('Unexpected loader')
+          Path('loader.zip').write_bytes(loader)
+          Path('loader.sha256').write_text(digest)
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y squashfs-tools libgl1-mesa-dev libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 libxcb-render-util0 libxcb-image0
+      - name: Set up Rust and Qt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          rustup default stable
+          python -m pip install aqtinstall
+          if ($LASTEXITCODE) { exit 1 }
+          $sdk = Join-Path $env:RUNNER_TEMP qt
+          python -m aqt install-qt ${{ matrix.host }} desktop 6.12.1 ${{ matrix.arch }} -O $sdk --archives qtbase qtsvg ${{ runner.os == 'Linux' && 'qtwayland icu' || '' }}
+          if ($LASTEXITCODE) { exit 1 }
+          $qt = (Get-ChildItem "$sdk/6.12.1" -Directory | Where-Object { Test-Path "$_/include/QtCore" } | Select-Object -First 1).FullName
+          if (!$qt) { throw 'Qt SDK missing' }
+          "QT_ROOT=$qt" >> $env:GITHUB_ENV
+          "$qt/bin" >> $env:GITHUB_PATH
+          "QT_LIB_DIR=$qt/lib" >> $env:GITHUB_ENV
+          "QT_PLUGIN_DIR=$qt/plugins" >> $env:GITHUB_ENV
+          "LD_LIBRARY_PATH=$qt/lib" >> $env:GITHUB_ENV
+      - name: Run Rust and profile exchange tests
+        shell: bash
+        run: |
+          cargo test --release --locked
+          cargo test --release --locked interop -- --ignored
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          ./Build.ps1
+      - name: Package Linux
+        if: runner.os == 'Linux'
+        run: bash build_linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BeastManager-${{ matrix.host }}
+          path: dist/BeastManager-*
+          compression-level: 0
+          if-no-files-found: error

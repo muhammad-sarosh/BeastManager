@@ -4,7 +4,7 @@
 
 ![BeastManager Library with Loadout Presets and Couch Online enabled](assets/library.png)
 
-**Linux (x86-64)** — Download the AppImage from the release, save it in a writable folder and enable **Allow executing file as program** in its properties (or run `chmod +x BeastManager-*-Linux-x86_64.AppImage`). Open the AppImage. Python is bundled. Use a modern desktop distribution with glibc at least 2.39, such as Ubuntu 24.04. If FUSE is unavailable, run the AppImage with `--appimage-extract-and-run`.
+**Linux (x86-64)** — Download the AppImage from the release, save it in a writable folder and enable **Allow executing file as program** in its properties (or run `chmod +x BeastManager-*-Linux-x86_64.AppImage`). Open the AppImage. The native Rust and Qt build runs without Python. Use a modern desktop distribution with glibc at least 2.39, such as Ubuntu 24.04. If FUSE is unavailable, run the AppImage with `--appimage-extract-and-run`.
 
 Run the Windows game in Steam using Proton. Copy the launch option in **Settings → Steam Play / Proton** to the game's Steam properties under **General → Launch Options**.
 
@@ -35,13 +35,13 @@ If a new package conflicts with an unmanaged plugin, review the listed files. **
 
 ### Send a profile
 
-1. Activate the profile you want to share. Choose **Profiles â†’ Export**. **Include saved mod settings** starts on. Review the listed files for private values first. Turn it off to share only the mod list, versions and download details.
+1. Activate the profile you want to share. Choose **Profiles → Export**. **Include saved mod settings** starts on. Review the listed files for private values first. Turn it off to share only the mod list, versions and download details.
 2. Download checks start automatically. Choose **Export JSON** for a lightweight profile. If a download is unavailable, you can include the missing mods in a ZIP instead.
 3. Choose **Save local ZIP** at any time to include every active mod, including mods with working links. This works offline and does not wait for download checks. Only redistribute mods you have permission to share.
 
 ### Receive a profile
 
-1. Close the game. Choose **Profiles â†’ Import profile**, open the ZIP or JSON and review the suggested new name, versions and sources. Only accept trusted packages. Choose whether to apply any included settings.
+1. Close the game. Choose **Profiles → Import profile**, open the ZIP or JSON and review the suggested new name, versions and sources. Only accept trusted packages. Choose whether to apply any included settings.
 2. BeastManager reuses matching installed mods, reads included packages directly and downloads the rest. If anything is unavailable, the pending profile lists missing items across restarts. Your current profile stays active. Use **Add ZIPs** to select the entire bundle or several individual mod ZIPs without extracting them. **Review & retry** checks remaining sources again.
 3. When everything matches, BeastManager installs the mods and activates the profile. Installed versions and config files are shared across profiles. Applying settings replaces the listed files. **Undo last change** can restore the previous state while files still match. Game saves, in-game presets and unmanaged plugins are outside the share.
 
