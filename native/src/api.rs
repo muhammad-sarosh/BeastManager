@@ -3,24 +3,25 @@ use std::ffi::{CStr, CString, c_char};
 pub const VERSION: &str = env!("BEAST_VERSION");
 
 fn present(m: &Manager) -> Result<V> {
-    let mut mods = vec![];
+    let mut mods = Vec::new();
+    let active_set: HashSet<&str> = m.active().iter().map(txt).collect();
+    let has_game_dir = m.game.is_dir();
     for (k, meta) in obj(&m.s["mods"])? {
         let mut info = meta.clone();
         info["id"] = json!(k);
         info["home"] = json!(homepage(&meta["updates"])?);
-        info["enabled"] = json!(m.active().iter().any(|id| id == k));
+        info["enabled"] = json!(active_set.contains(k.as_str()));
         if let Some(h) = meta.get("iconHash") {
             m.read(h)?;
             info["icon"] = json!(m.base.join("storage").join(txt(h)));
         }
         let mut configs = vec![];
-        for n in meta["configs"].as_array().into_iter().flatten() {
-            if !m.game.is_dir() {
-                continue;
-            }
-            let p = m.path(&format!("{CONFIG}{}", txt(n)))?;
-            if p.is_file() {
-                configs.push(n);
+        if has_game_dir {
+            for n in meta["configs"].as_array().into_iter().flatten() {
+                let p = m.path(&format!("{CONFIG}{}", txt(n)))?;
+                if p.is_file() {
+                    configs.push(n);
+                }
             }
         }
         info["availableConfigs"] = json!(configs);

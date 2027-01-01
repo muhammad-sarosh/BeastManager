@@ -6,7 +6,7 @@ use rayon::prelude::*;
 use std::{fs::File, sync::LazyLock};
 static POOL: LazyLock<rayon::ThreadPool> = LazyLock::new(|| {
     rayon::ThreadPoolBuilder::new()
-        .num_threads(6)
+        .num_threads(if cfg!(windows) { 8 } else { 6 })
         .build()
         .unwrap()
 });
@@ -46,18 +46,20 @@ fn check_file(path: &Path, index: &[u8], message: &str) -> Result<()> {
         index.len() - 8 == length.div_ceil(CHUNK as u64) as usize * 32,
         "Invalid index length"
     );
-    thread_local! {static SCRATCH:std::cell::RefCell<Vec<u8>>=std::cell::RefCell::new(vec![0;CHUNK]);}
+    // Batch positional reads on Windows while checking each original digest.
+    const BATCH: usize = if cfg!(windows) { 2 } else { 1 };
+    thread_local! {static SCRATCH:std::cell::RefCell<Vec<u8>>=std::cell::RefCell::new(vec![0;CHUNK * BATCH]);}
     #[cfg(windows)]
-    let readers: Vec<_> = (1..rayon::current_num_threads().min(6))
+    let readers: Vec<_> = (1..rayon::current_num_threads().min(8))
         .map(|_| reader(&f))
         .collect();
     index[8..]
-        .par_chunks_exact(32)
+        .par_chunks(32 * BATCH)
         .enumerate()
         .try_for_each(|(i, expected)| {
             SCRATCH.with_borrow_mut(|buf| -> Result<()> {
-                let offset = (i * CHUNK) as u64;
-                let n = (length - offset).min(CHUNK as u64) as usize;
+                let offset = (i * CHUNK * BATCH) as u64;
+                let n = (length - offset).min((CHUNK * BATCH) as u64) as usize;
                 let data = &mut buf[..n];
                 #[cfg(unix)]
                 std::os::unix::fs::FileExt::read_exact_at(&f, data, offset)?;
@@ -71,7 +73,9 @@ fn check_file(path: &Path, index: &[u8], message: &str) -> Result<()> {
                     std::os::windows::fs::FileExt::seek_read(handle, data, offset)? == data.len(),
                     "{message}"
                 );
-                ensure!(blake3::hash(data).as_bytes() == expected, "{message}");
+                for (chunk, digest) in data.chunks(CHUNK).zip(expected.chunks_exact(32)) {
+                    ensure!(blake3::hash(chunk).as_bytes() == digest, "{message}");
+                }
                 Ok(())
             })
         })?;
@@ -111,6 +115,90 @@ fn process(game: &Path) -> Result<()> {
 
 #[cfg(windows)]
 fn running(name: &str) -> Result<bool> {
+    if let Some(found) = running_nt(name) {
+        return Ok(found);
+    }
+    running_toolhelp(name)
+}
+
+#[cfg(windows)]
+fn running_nt(name: &str) -> Option<bool> {
+    #[repr(C)]
+    struct UnicodeString {
+        length: u16,
+        maximum_length: u16,
+        buffer: *const u16,
+    }
+    #[repr(C)]
+    struct SystemProcessHeader {
+        next_entry_offset: u32,
+        number_of_threads: u32,
+        reserved1: [u8; 48],
+        image_name: UnicodeString,
+    }
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtQuerySystemInformation(
+            system_information_class: u32,
+            system_information: *mut std::ffi::c_void,
+            system_information_length: u32,
+            return_length: *mut u32,
+        ) -> i32;
+    }
+    const SYSTEM_PROCESS_INFORMATION: u32 = 5;
+    const STATUS_INFO_LENGTH_MISMATCH: i32 = 0xC0000004u32 as i32;
+
+    thread_local! {
+        static BUF: std::cell::RefCell<Vec<u8>> = std::cell::RefCell::new(vec![0u8; 512 * 1024]);
+    }
+    let target = name.as_bytes();
+    BUF.with_borrow_mut(|buf| {
+        for _ in 0..4 {
+            let mut needed = 0u32;
+            let status = unsafe {
+                NtQuerySystemInformation(
+                    SYSTEM_PROCESS_INFORMATION,
+                    buf.as_mut_ptr().cast(),
+                    buf.len() as u32,
+                    &mut needed,
+                )
+            };
+            if status == STATUS_INFO_LENGTH_MISMATCH {
+                let next = (needed as usize).max(buf.len() * 2) + 64 * 1024;
+                buf.resize(next, 0);
+                continue;
+            }
+            if status < 0 {
+                return None;
+            }
+            let mut offset = 0usize;
+            while offset + size_of::<SystemProcessHeader>() <= buf.len() {
+                // SAFETY: SystemProcessInformation entries are aligned and within `buf`.
+                let hdr = unsafe { &*(buf.as_ptr().add(offset) as *const SystemProcessHeader) };
+                let chars = (hdr.image_name.length / 2) as usize;
+                if chars == target.len() && !hdr.image_name.buffer.is_null() {
+                    let slice = unsafe { std::slice::from_raw_parts(hdr.image_name.buffer, chars) };
+                    if slice
+                        .iter()
+                        .zip(target)
+                        .all(|(&w, &b)| w < 128 && (w as u8).eq_ignore_ascii_case(&b))
+                    {
+                        return Some(true);
+                    }
+                }
+                if hdr.next_entry_offset == 0 {
+                    break;
+                }
+                offset = offset.checked_add(hdr.next_entry_offset as usize)?;
+            }
+            return Some(false);
+        }
+        None
+    })
+}
+
+#[cfg(windows)]
+fn running_toolhelp(name: &str) -> Result<bool> {
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
     use windows_sys::Win32::{
         Foundation::{ERROR_NO_MORE_FILES, INVALID_HANDLE_VALUE},
@@ -215,7 +303,14 @@ fn same_size_edit() {
         .set_modified(original)
         .unwrap();
     assert!(verify().is_err());
-    for n in [0, CHUNK - 1, CHUNK, bytes.len() - 1] {
+    for n in [
+        0,
+        CHUNK - 1,
+        CHUNK,
+        2 * CHUNK - 1,
+        2 * CHUNK,
+        bytes.len() - 1,
+    ] {
         let mut changed = bytes.clone();
         changed[n] ^= 1;
         fs::write(&path, changed).unwrap();

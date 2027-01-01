@@ -4,6 +4,11 @@
 #include <random>
 #include <sstream>
 QPixmap glyph(QString key, int size = 20) {
+    static QHash<QPair<QString, int>, QPixmap> cache;
+    QPair<QString, int> cacheKey{key, size};
+    auto it = cache.constFind(cacheKey);
+    if (it != cache.constEnd())
+        return *it;
     static const QHash<QString, QString> paths = {
         {"Library", R"(<path d="M3 4h4v16H3z M10 4v16 M14 5l4-1 4 15-4 1z"/>)"},
         {"Profiles",
@@ -23,6 +28,7 @@ QPixmap glyph(QString key, int size = 20) {
     QSvgRenderer(svg.toUtf8()).render(&painter);
     painter.end();
     pix.setDevicePixelRatio(2);
+    cache.insert(cacheKey, pix);
     return pix;
 }
 class ProfileButton : public QPushButton {
@@ -75,43 +81,56 @@ class SkyRandom {
 };
 class Banner : public QFrame {
     void paintEvent(QPaintEvent *) override {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
         int w = width(), h = height();
-        QLinearGradient g(0, 0, w, h);
-        g.setColorAt(0, QColor("#342642"));
-        g.setColorAt(.53, QColor("#673859"));
-        g.setColorAt(.8, QColor("#ca6472"));
-        g.setColorAt(1, QColor("#754064"));
-        p.setPen(Qt::NoPen);
-        p.setBrush(g);
-        QPainterPath clip;
-        clip.addRoundedRect(QRectF(rect()), 14, 14);
-        p.setClipPath(clip);
-        p.drawRect(rect());
-        SkyRandom rng;
-        p.setBrush(QColor("#ffdbac"));
-        for (int i = 0; i < 65; i++) {
-            int x = rng.range(18, w - 16);
-            p.drawEllipse(QPoint(x, rng.range(8, h - 12)), 1, 1);
-        }
-        for (auto [r, c] : std::initializer_list<std::pair<int, const char *>>{
-                 {84, "#20ffd394"}, {68, "#33ffcc86"}, {55, "#ffca81"}}) {
-            p.setBrush(QColor(c));
-            p.drawEllipse(QPoint(int(w * .79), 86), r, r);
-        }
-        int j = 0;
-        for (auto col : {"#994959", "#653453", "#422941", "#291e35"}) {
-            p.setBrush(QColor(col));
-            QPolygon pts;
-            pts << QPoint(0, h);
-            for (int i = 0; i < 33; i++) {
-                int y = 90 + j * 23 + rng.range(-28, 23) + int(22 * (1 - std::abs(i - 24) / 8.));
-                pts << QPoint(w * i / 32, std::min(h, y + std::max(0, 17 - i) * 7));
+        qreal dpr = devicePixelRatioF();
+        static QHash<QPair<QPair<int, int>, int>, QPixmap> cache;
+        QPair<QPair<int, int>, int> key{{w, h}, int(dpr * 100 + 0.5)};
+        auto it = cache.constFind(key);
+        if (it == cache.constEnd()) {
+            QPixmap pix(int(w * dpr + 0.5), int(h * dpr + 0.5));
+            pix.setDevicePixelRatio(dpr);
+            pix.fill(QColor("#131219"));
+            QPainter p(&pix);
+            p.setRenderHint(QPainter::Antialiasing);
+            QLinearGradient g(0, 0, w, h);
+            g.setColorAt(0, QColor("#342642"));
+            g.setColorAt(.53, QColor("#673859"));
+            g.setColorAt(.8, QColor("#ca6472"));
+            g.setColorAt(1, QColor("#754064"));
+            p.setPen(Qt::NoPen);
+            p.setBrush(g);
+            QPainterPath clip;
+            clip.addRoundedRect(QRectF(rect()), 14, 14);
+            p.setClipPath(clip);
+            p.drawRect(rect());
+            SkyRandom rng;
+            p.setBrush(QColor("#ffdbac"));
+            for (int i = 0; i < 65; i++) {
+                int x = rng.range(18, w - 16);
+                p.drawEllipse(QPoint(x, rng.range(8, h - 12)), 1, 1);
             }
-            pts << QPoint(w, h);
-            p.drawPolygon(pts);
-            j++;
+            for (auto [r, c] : std::initializer_list<std::pair<int, const char *>>{
+                     {84, "#20ffd394"}, {68, "#33ffcc86"}, {55, "#ffca81"}}) {
+                p.setBrush(QColor(c));
+                p.drawEllipse(QPoint(int(w * .79), 86), r, r);
+            }
+            int j = 0;
+            for (auto col : {"#994959", "#653453", "#422941", "#291e35"}) {
+                p.setBrush(QColor(col));
+                QPolygon pts;
+                pts << QPoint(0, h);
+                for (int i = 0; i < 33; i++) {
+                    int y = 90 + j * 23 + rng.range(-28, 23) + int(22 * (1 - std::abs(i - 24) / 8.));
+                    pts << QPoint(w * i / 32, std::min(h, y + std::max(0, 17 - i) * 7));
+                }
+                pts << QPoint(w, h);
+                p.drawPolygon(pts);
+                j++;
+            }
+            p.end();
+            it = cache.insert(key, pix);
         }
+        QPainter out(this);
+        out.drawPixmap(0, 0, *it);
     }
 };

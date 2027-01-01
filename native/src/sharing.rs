@@ -146,33 +146,16 @@ fn bundle(m: &Manager, d: &V, keys: &V, path: &Path) -> Result<()> {
 }
 fn read_profile(path: &Path) -> Result<(V, Files)> {
     let mut embedded = Files::new();
-    let len = path.metadata()?.len();
     let d = if path
         .extension()
         .is_some_and(|x| x.eq_ignore_ascii_case("zip"))
     {
-        ensure!(len <= 2_100_000_000, "Bundle too large");
         use std::io::{BufReader, Seek, SeekFrom};
         let file = fs::File::open(path)?;
         ensure!(file.metadata()?.len() <= 2_100_000_000, "Bundle too large");
-        let mut z = zip::ZipArchive::new(file.try_clone()?)?;
-        // Opening a profile only needs its directory and JSON. Count physical
-        // records because the ZIP reader collapses duplicate filenames.
-        let mut directory = BufReader::new(file);
-        directory.seek(SeekFrom::Start(z.central_directory_start()))?;
-        for _ in 0..z.len() {
-            let mut h = [0; 46];
-            directory.read_exact(&mut h)?;
-            ensure!(&h[..4] == b"PK\x01\x02", "Invalid ZIP directory");
-            let skip: i64 = h[28..34]
-                .chunks_exact(2)
-                .map(|b| i64::from(u16::from_le_bytes([b[0], b[1]])))
-                .sum();
-            directory.seek_relative(skip)?;
-        }
-        let mut signature = [0; 4];
-        directory.read_exact(&mut signature)?;
-        ensure!(&signature != b"PK\x01\x02", "Duplicate file");
+        let mut z = zip::ZipArchive::new(BufReader::new(file))?;
+        let cd_start = z.central_directory_start();
+        let entry_count = z.len();
         let doc = parse(&entry(&mut z, "profile.json", MAX_PROFILE)?)?;
         let mut total = 0;
         for (k, v) in obj(&doc["mods"])? {
@@ -186,11 +169,29 @@ fn read_profile(path: &Path) -> Result<(V, Files)> {
         }
         ensure!(total <= 2_000_000_000, "Bundle too large");
         ensure!(
-            z.len() == embedded.len() + 1,
+            entry_count == embedded.len() + 1,
             "Unexpected file in profile bundle"
         );
+        // Reuse the same buffered handle to count physical central-directory
+        // records because the ZIP reader collapses duplicate filenames.
+        let mut directory = z.into_inner();
+        directory.seek(SeekFrom::Start(cd_start))?;
+        for _ in 0..entry_count {
+            let mut h = [0; 46];
+            directory.read_exact(&mut h)?;
+            ensure!(&h[..4] == b"PK\x01\x02", "Invalid ZIP directory");
+            let skip: i64 = h[28..34]
+                .chunks_exact(2)
+                .map(|b| i64::from(u16::from_le_bytes([b[0], b[1]])))
+                .sum();
+            directory.seek_relative(skip)?;
+        }
+        let mut signature = [0; 4];
+        directory.read_exact(&mut signature)?;
+        ensure!(&signature != b"PK\x01\x02", "Duplicate file");
         doc
     } else {
+        let len = path.metadata()?.len();
         ensure!(len <= MAX_PROFILE, "Profile exceeds 12 MB");
         parse(&fs::read(path)?)?
     };

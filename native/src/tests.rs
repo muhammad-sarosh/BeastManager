@@ -283,3 +283,30 @@ fn broken_pending_profile_is_isolated() -> Result<()> {
     assert_eq!(job["job"]["name"], "Demo");
     Ok(())
 }
+
+#[test]
+fn save_repairs_external_edits_and_preserves_unchanged_file() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let m = Manager::open(tmp.path().join("data"), tmp.path().into())?;
+    m.save()?;
+    let path = m.base.join("state.json");
+    let original = fs::read(&path)?;
+    let stamp = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    let set_stamp = || {
+        fs::File::options()
+            .write(true)
+            .open(&path)?
+            .set_modified(stamp)
+    };
+    set_stamp()?;
+    m.save()?;
+    assert_eq!(path.metadata()?.modified()?, stamp);
+    fs::write(&path, vec![b' '; original.len()])?;
+    set_stamp()?;
+    m.save()?;
+    assert_eq!(fs::read(&path)?, original);
+    fs::remove_file(&path)?;
+    m.save()?;
+    assert_eq!(fs::read(&path)?, original);
+    Ok(())
+}
