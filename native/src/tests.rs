@@ -248,6 +248,17 @@ fn workflow() -> Result<()> {
     assert!(dll.exists());
     assert_eq!(open()?.s["current"], "Default (2)");
     assert_eq!(call(json!({"op":"pending"}))?, json!([]));
+    // Import two independent ZIPs in a single reviewed transaction.
+    let third = tmp.path().join("third.zip");
+    fs::write(&third, sample("third"))?;
+    let files = json!([zip, third]);
+    let review = call(json!({"op":"batch","paths":files}))?;
+    assert_eq!(review["order"], json!(["other", "third"]));
+    call(json!({"op":"batch","paths":files,"batch":review["items"],"name":"Together","new":true}))?;
+    assert_eq!(open()?.active(), &vec![json!("other"), json!("third")]);
+    for id in ["other", "third"] {
+        assert_eq!(fs::read(game.join(format!("{PL}{id}.dll")))?, b"plugin");
+    }
     Ok(())
 }
 
