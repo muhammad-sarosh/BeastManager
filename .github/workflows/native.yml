@@ -68,7 +68,7 @@ jobs:
             python -m aqt install-qt linux desktop 6.12.1 linux_gcc_64 -O $sdk --archives qtbase qtsvg qtwayland icu
             if ($LASTEXITCODE) { exit 1 }
           }
-          $qt = (Get-ChildItem "$sdk/6.12.1" -Directory | Where-Object { Test-Path "$_/include/QtCore" } | Select-Object -First 1).FullName
+          $qt = (Get-ChildItem $sdk -Directory -Recurse -Filter QtCore | Where-Object { $_.Parent.Name -eq 'include' } | Select-Object -First 1).Parent.Parent.FullName
           if (!$qt) { throw 'Qt SDK missing' }
           if ($IsWindows) { "[Paths]`nPrefix=.." | Set-Content "$qt/bin/qt.conf" -Encoding ascii }
           "QT_ROOT=$qt" >> $env:GITHUB_ENV
