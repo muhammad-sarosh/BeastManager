@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import ntpath
 from pathlib import Path
 import re
 import shutil
@@ -18,6 +19,14 @@ FILES = ('_internal', 'assets/beastmanager.png', 'assets/library.png', 'README.m
 STAGE = r'\.beast-update-[0-9a-f]{32}'
 
 
+# Path.is_reserved was removed in Python 3.15. Archives target Windows.
+def _reserved(part):
+    if hasattr(ntpath, 'isreserved'):
+        return ntpath.isreserved(part)
+    from pathlib import PureWindowsPath
+    return PureWindowsPath(part).is_reserved()
+
+
 def unpack(archive, folder, v):
     exe = folder.name + '.exe'
     with zipfile.ZipFile(archive) as z:
@@ -26,7 +35,7 @@ def unpack(archive, folder, v):
             parts = item.filename.split('/')
             check(parts[0] == folder.name and len(parts)>1 and
                   all(p and not p.endswith((' ','.')) and not any(c in p for c in '\\:')
-                      and not Path(p).is_reserved() for p in parts), 'Invalid update path')
+                      and not _reserved(p) for p in parts), 'Invalid update path')
             check(parts[1]=='_internal' or '/'.join(parts[1:]) in (*FILES, exe),
                   'Unexpected update file')
             target = folder.joinpath(*parts[1:])

@@ -7,3 +7,4 @@ __pycache__/
 *.pyc
 loader.sha256
 manager.lock
+/target/

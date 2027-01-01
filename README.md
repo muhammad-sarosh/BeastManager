@@ -63,8 +63,23 @@ BeastManager checks for updates to itself and your installed mods at startup unl
 
 ## Development
 
-Build.ps1 uses Python, a project-local virtual environment, Qt for Python and PyInstaller. Provide loader.zip and loader.sha256 in the project root. To prepare those files from a trusted compatible standalone ZIP with a Payload directory run python bundle.py . path-to-standalone.zip. Build.ps1 excludes plugin packages from the portable distribution. Set the application version in `version.py` only. The build creates the Windows ZIP and a SHA-256 checksum under `dist`. The mod package format and game build are independent of the application version.
+The release executable runs Rust and Qt 6 Widgets. The C++ adapter in `native/ui.cpp` handles Qt widgets, painting, and platform dialogs. The Rust code in `native/src` owns the library, transaction log, archive handling, config parser, sharing, downloads, and updater. The Python app remains available for comparison. Both implementations use the original state, storage, backup, and undo formats. Close one before opening the other against the same data.
 
-Run `python -B test_manager.py`, `python -B test_ui.py` and `python -B test_release.py` in the project environment after bundling, with the supported game installed and closed. Tests copy two files from the detected game into a disposable folder and exercise deployment there. Run manager.py --preview for a hidden UI smoke test.
+### Build
 
-For Linux builds, run `bash build_linux.sh` on x86-64 Linux with the same verified loader files. Use Python 3.12 with PySide6 Essentials 6.9.3 and PyInstaller 6.22.3, curl, binutils, squashfs-tools and the Qt XCB dependencies installed. The script verifies the AppImage runtime checksum and writes the image and checksum to `dist`. If the upstream continuous runtime changes, review it before updating the pinned hash.
+Use stable Rust, a C++17 compiler, and Qt 6 development packages for Widgets and SVG. Set `QT_ROOT` to the Qt SDK prefix when it is outside the system directories. Qt 6.12.1 was used for the render comparisons. The version comes from `version.py` at build time. The release executable and both packaging scripts run without a Python interpreter.
+
+- Run `cargo build --release --locked` to build the executable. For an unpackaged development run, put the loader pair and the `assets` directory beside the executable in `target/release`. It stores data next to the executable. Run `target/release/BeastManager --preview` for hidden renders of the three pages.
+- For packaging, supply `loader.zip` and `loader.sha256` at the repository root. The existing `python bundle.py . path-to-standalone.zip` utility can prepare these from a trusted standalone ZIP containing a Payload directory.
+- On x86-64 Linux, run `bash build_linux.sh` with curl, pkg-config, qtpaths6, squashfs-tools, and the Qt XCB dependencies installed. To select a matching runtime distribution, set `QT_LIB_DIR` and `QT_PLUGIN_DIR`. The script verifies the pinned AppImage runtime before packaging.
+- On Windows, use an x64 MSVC developer shell with the Windows SDK and set `QT_ROOT` to the Qt MSVC installation. Run `./Build.ps1`. A small Rust launcher keeps the Qt runtime in `_internal` for compatibility with portable updates.
+
+Both release scripts write an artifact and SHA-256 checksum under `dist`.
+
+### Verification
+
+- `cargo test --release --locked` runs the isolated tests. With the game installed and closed, the trusted loader pair in place, and Python available, run `cargo test --release --locked -- --include-ignored --test-threads=1` for deployment, rollback, and two-way profile exchange. The game checks use copies of the assembly and metadata in disposable directories.
+- On Linux, install PySide6 Essentials matching the Qt version used for the build. After building, run `python test_standalone.py` to compare the standalone client area with the Python reference at 1140 × 740 and 970 × 650, including empty and populated profiles and both config modes.
+- `python benchmark.py` measures the original Python manager followed by the native Rust manager on the same type of disposable installation. It reports first verification separately from 101 warm samples of verification and a one-plugin enable/disable pair. The timings include the process check, file checks, deployment, state writes and undo updates. They exclude UI rendering, startup and network access.
+
+Every game check opens both files, checks their lengths, and reads and verifies every 128 KiB chunk in parallel against BLAKE3 digests compiled into the executable. The two `.b3` files contain only lengths and digests. The `verify::reference_indexes` test checks the full files against the original SHA-256 pins before independently reproducing the indexes. To regenerate them from the supported Steam installation, run `BEAST_GENERATE_INDEX=1 cargo test --release --locked verify::reference_indexes -- --ignored --exact` and rerun the suite without that variable. File timestamps never authorize a deployment. First verification in the benchmark uses freshly copied files and can benefit from the operating system file cache.
