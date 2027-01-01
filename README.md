@@ -21,7 +21,7 @@ The AppImage keeps profiles and mod storage in `~/.local/share/BeastManager/data
 ## First session
 
 1. Confirm the detected installation in Settings. Choose the directory containing ChainedBeasts.exe if necessary.
-2. Drop one ZIP into Library or choose Import ZIP. A matching installed plugin can be adopted by importing its package. Unmanaged mods can still load even when the library is empty. On first install, accept the loader prompt if needed. Installation changes the game directory. Only install software you trust.
+2. Drop one or more ZIPs into Library or choose Import ZIP. Select multiple mod ZIPs together with Ctrl or Shift and review their destination before installing. A matching installed plugin can be adopted by importing its package. Unmanaged mods can still load even when the library is empty. On first install, accept the loader prompt if needed. Installation changes the game directory. Only install software you trust.
 3. Use Library to toggle or remove plugins. Disabling retains their contents in local storage. Removal takes them out of all profiles. Configs and cached backups remain.
 4. Launch modded or Play vanilla through Steam. Play vanilla sends --doorstop-enabled false to Steam for that launch only. Enabling a mod re-enables the loader for direct Steam launches. Other loaders are outside the manager's control.
 5. Launch a plugin once to generate its settings, then close the game. Choose **Configure** in Library or **Edit** in Settings. Search by name or description, browse sections, adjust values and select **Save changes**. Use **Edit as text** for unsupported entries. Files without recognized settings open in text mode. Settings are shared across profiles. In-game preset data is separate.
@@ -36,8 +36,8 @@ If a new package conflicts with an unmanaged plugin, review the listed files. **
 ### Send a profile
 
 1. Activate the profile you want to share. Choose **Profiles â†’ Export**. **Include saved mod settings** starts on. Review the listed files for private values first. Turn it off to share only the mod list, versions and download details.
-2. Check downloads. BeastManager looks for the exact builds, including older releases, and lists any mods that need manual ZIPs. Local mods, Nexus downloads, unavailable sources and mismatched builds can appear here.
-3. Choose **Include unavailable mods in one profile ZIP** to send a single file with the profile, download details, selected settings and individual ZIPs for mods that could not be downloaded. Only redistribute mods you have permission to share. Leave it unchecked for a lightweight JSON profile.
+2. Download checks start automatically. Choose **Export JSON** for a lightweight profile. If a download is unavailable, you can include the missing mods in a ZIP instead.
+3. Choose **Save local ZIP** at any time to include every active mod, including mods with working links. This works offline and does not wait for download checks. Only redistribute mods you have permission to share.
 
 ### Receive a profile
 
