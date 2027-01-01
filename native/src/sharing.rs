@@ -384,7 +384,7 @@ fn resolve(m: &Manager, j: &mut V, embedded: &Files, path: &str, export: bool) -
             } else {
                 let why = reason(src);
                 ensure!(why.is_empty(), "{why}");
-                network::retrieve(&network::release(k, src, Some(txt(v)))?, true)?
+                network::shared_package(k, src, txt(v), d["hashes"][k].is_string())?
             };
             let p = verify(&d, k, &raw)?;
             let expected = if homepage(src).is_ok() && src != &json!({}) {
@@ -402,7 +402,7 @@ fn resolve(m: &Manager, j: &mut V, embedded: &Files, path: &str, export: bool) -
             Ok(())
         })();
         if let Err(e) = result {
-            j["errors"][k] = json!(e.to_string().chars().take(180).collect::<String>());
+            j["errors"][k] = json!(format!("{e:#}").chars().take(300).collect::<String>());
         }
     }
     Ok(())
@@ -604,7 +604,21 @@ fn perform(m: &mut Manager, q: &V) -> Result<V> {
             resolve(m, &mut j, &Files::new(), "", true)?;
             return for_ui(&j);
         }
+        "saveLocal" => {
+            let d = export(m, q["settings"] == true)?;
+            bundle(m, &d, &d["mods"], Path::new(path))?;
+        }
         "saveProfile" => {
+            if let Some(settings) = q["settings"].as_bool() {
+                let mut current = export(m, settings)?;
+                let configs = current["settings"].take();
+                current["settings"] = json!({});
+                ensure!(
+                    current == job["doc"],
+                    "Profile changed during review. Export again."
+                );
+                job["doc"]["settings"] = configs;
+            }
             let d = &job["doc"];
             if q["bundle"] == true {
                 bundle(m, d, &job["errors"], Path::new(path))?;
@@ -660,7 +674,7 @@ fn perform(m: &mut Manager, q: &V) -> Result<V> {
             save(m, &job)?;
             for k in obj(&job["doc"]["mods"])?.keys() {
                 if missing(m, &job, k)? {
-                    return Ok(V::Null);
+                    return Ok(describe(m, &job, &Files::new())?);
                 }
             }
             if let Err(e) = activate(m, &job) {
@@ -698,5 +712,95 @@ fn profile_directory_rejects_shadowed_entries() -> Result<()> {
     }
     fs::write(&path, duplicate)?;
     assert!(read_profile(&path).is_err());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires BEAST_TEST_PROFILE and network access to the trusted test sources"]
+fn download_profile() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut m = Manager::open(dir.path().join("data"), dir.path().into())?;
+    let path = std::env::var("BEAST_TEST_PROFILE")?;
+    let (doc, embedded) = read_profile(Path::new(&path))?;
+    let mut job = json!({"doc":doc,"staged":{}});
+    resolve(&m, &mut job, &embedded, &path, false)?;
+    assert_eq!(job["errors"], json!({}));
+    assert_eq!(obj(&job["staged"])?.len(), 3);
+    for (k, h) in obj(&job["staged"])? {
+        let p = verify(&job["doc"], k, &m.read(h)?)?;
+        m.add(p)?;
+        m.active_mut().push(json!(k));
+    }
+    let local = dir.path().join("local.zip");
+    handle(
+        &mut m,
+        &json!({"op":"saveLocal","path":local,"settings":false}),
+    )?;
+    let (doc, embedded) = read_profile(&local)?;
+    assert_eq!(embedded.len(), 3);
+    let other = Manager::open(dir.path().join("other"), dir.path().into())?;
+    let mut imported = json!({"doc":doc,"staged":{}});
+    resolve(
+        &other,
+        &mut imported,
+        &embedded,
+        local.to_str().unwrap(),
+        false,
+    )?;
+    assert_eq!(imported["errors"], json!({}));
+    assert_eq!(obj(&imported["staged"])?.len(), 3);
+    Ok(())
+}
+
+#[test]
+fn export_choices_and_offline_import() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut m = Manager::open(dir.path().join("data"), dir.path().into())?;
+    m.game = dir.path().join("game");
+    let config_path = m.game.join("BepInEx/config/test.cfg");
+    atomic(&config_path, b"[test]\nOn = true")?;
+    for id in ["one", "two"] {
+        let bytes = pack(
+            vec![
+                (
+                    "mod.json".into(),
+                    serde_json::to_vec(
+                        &json!({"format":1,"gameBuild":27542405,"id":id,"name":id,"version":"1.0.0","scope":"local","configs":["test.cfg"]}),
+                    )?,
+                ),
+                (format!("{PL}{id}.dll"), b"data".to_vec()),
+            ],
+            false,
+        )?;
+        m.add(Package::unpack(&bytes)?)?;
+        m.active_mut().push(json!(id));
+    }
+    let job = handle(&mut m, &json!({"op":"export","settings":false}))?;
+    assert_eq!(obj(&job["errors"])?.len(), 2);
+    let json_path = dir.path().join("profile.json");
+    handle(
+        &mut m,
+        &json!({"op":"saveProfile","job":job,"settings":true,"path":json_path}),
+    )?;
+    assert_eq!(
+        read_profile(&json_path)?.0["settings"]["one"]["test.cfg"],
+        "[test]\nOn = true"
+    );
+    let zip = dir.path().join("profile.zip");
+    handle(
+        &mut m,
+        &json!({"op":"saveLocal","settings":false,"path":zip}),
+    )?;
+    let (doc, embedded) = read_profile(&zip)?;
+    assert_eq!(embedded.len(), 2);
+    assert_eq!(doc["settings"], json!({}));
+    m.active_mut().pop();
+    assert!(
+        handle(
+            &mut m,
+            &json!({"op":"saveProfile","job":job,"settings":false,"path":json_path})
+        )
+        .is_err()
+    );
     Ok(())
 }

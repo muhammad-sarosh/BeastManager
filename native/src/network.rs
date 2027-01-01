@@ -217,15 +217,33 @@ pub fn release(id: &str, u: &V, exact: Option<&str>) -> Result<V> {
             let latest = if github { "latest" } else { "permalink/latest" };
             let data = if let Some(v) = exact {
                 let prefix = if github { "tags/" } else { "" };
-                [
+                let mut found = None;
+                let mut failure = None;
+                for selector in [
                     format!("{prefix}v{v}"),
                     format!("{prefix}{v}"),
                     latest.into(),
-                ]
-                .into_iter()
-                .filter_map(|tag| info(&(base.clone() + &tag), true).ok())
-                .find(|d| tag(d) == v && d["draft"] != true)
-                .context("Exact release unavailable")?
+                ] {
+                    match info(&format!("{base}{selector}"), true) {
+                        Ok(data) if tag(&data) == v && data["draft"] != true => {
+                            found = Some(data);
+                            break;
+                        }
+                        Ok(_) => {}
+                        Err(err) => {
+                            let status = err
+                                .downcast_ref::<reqwest::Error>()
+                                .and_then(|e| e.status());
+                            if github && matches!(status.map(|s| s.as_u16()), Some(403 | 429)) {
+                                return Err(err.context("GitHub API access limited"));
+                            }
+                            failure = Some(err);
+                        }
+                    }
+                }
+                found.ok_or_else(|| {
+                    failure.unwrap_or_else(|| anyhow::anyhow!("Exact release unavailable"))
+                })?
             } else {
                 info(&(base + latest), false)?
             };
@@ -257,6 +275,48 @@ pub fn release(id: &str, u: &V, exact: Option<&str>) -> Result<V> {
     }
     version(&v)?;
     Ok(json!({"id":id,"source":u,"version":v,"url":url,"digest":digest}))
+}
+// Only a fingerprinted profile may bypass rate-limited GitHub metadata.
+// The caller checks the complete plugin fingerprint before staging these bytes.
+pub fn shared_package(id: &str, source: &V, version: &str, fingerprinted: bool) -> Result<Vec<u8>> {
+    let error = match release(id, source, Some(version)) {
+        Ok(r) => return retrieve(&r, true),
+        Err(e) => e,
+    };
+    let status = error
+        .downcast_ref::<reqwest::Error>()
+        .and_then(|e| e.status());
+    if !fingerprinted
+        || source["provider"] != "github"
+        || !matches!(status.map(|s| s.as_u16()), Some(403 | 429))
+    {
+        return Err(error);
+    }
+    let repo = txt(&source["repository"]);
+    let asset = txt(&source["asset"]).replace("{version}", version);
+    ensure!(
+        repo.split('/').count() == 2 && !asset.contains(['/', '\\']),
+        "Invalid GitHub asset"
+    );
+    for tag in [format!("v{version}"), version.to_owned()] {
+        let mut url = url::Url::parse("https://github.com")?;
+        url.path_segments_mut()
+            .unwrap()
+            .extend(repo.split('/'))
+            .extend(["releases", "download", &tag, &asset]);
+        let r = json!({"id":id,"source":source,"version":version,"url":url.as_str()});
+        match retrieve(&r, true) {
+            Err(e)
+                if tag.starts_with('v')
+                    && e.downcast_ref::<reqwest::Error>().and_then(|e| e.status())
+                        == Some(reqwest::StatusCode::NOT_FOUND) =>
+            {
+                continue;
+            }
+            result => return result.context("GitHub API limited, direct release download failed"),
+        }
+    }
+    Err(error)
 }
 pub fn retrieve(r: &V, shared: bool) -> Result<Vec<u8>> {
     let bytes = fetch(txt(&r["url"]), 160_000_000, shared, false)?;

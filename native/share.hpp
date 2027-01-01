@@ -26,7 +26,7 @@ void dropEvent(QDropEvent *e) override {
 }
 void manual() {
     auto paths =
-        QFileDialog::getOpenFileNames(this, "Import mods or bundle", root, "Mod packages (*.zip)");
+        QFileDialog::getOpenFileNames(this, "Import mods or bundle", root, "Mod packages (*.zip *.ZIP)");
     if (!paths.isEmpty())
         importPaths(paths);
 }
@@ -133,6 +133,9 @@ void importPaths(QStringList paths) {
     auto hint = label("", 13, "#ffc781", false, true);
     l->addWidget(hint);
     auto confirm = btn("Import", [&] { d.accept(); }, "primary");
+    confirm->setDefault(true);
+    if (options.isEmpty())
+        picker->setCurrentIndex(std::max(0, picker->findData(current)));
     row(l, {nullptr, btn("Cancel", [&] { d.reject(); }), confirm});
     auto refresh = [&] {
         int i = picker->currentIndex();
@@ -219,6 +222,7 @@ bool shareDialog(Str heading, Str text, Array lines, Str action, Str option, boo
         l->addWidget(toggle);
     }
     auto confirm = btn(action, [&] { d.accept(); }, "primary");
+    confirm->setDefault(true);
     if (field) {
         auto validate = [&] {
             bool ok = unique(field->text().trimmed());
@@ -227,6 +231,8 @@ bool shareDialog(Str heading, Str text, Array lines, Str action, Str option, boo
         };
         connect(field, &QLineEdit::textChanged, &d, validate);
         validate();
+        field->selectAll();
+        field->setFocus();
     }
     row(l, {nullptr, btn("Cancel", [&] { d.reject(); }), confirm});
     if (!d.exec())
@@ -239,53 +245,101 @@ bool shareDialog(Str heading, Str text, Array lines, Str action, Str option, boo
 void share() {
     if (shareBusy())
         return;
-    Array lines;
+    QDialog dialog(this);
+    dialog.setWindowTitle("Export profile");
+    dialog.resize(660, 590);
+    auto l = box(&dialog, 24, 22, 14);
+    l->addWidget(label("Export " + current, 22, "#f6f2fa", true));
+    auto status = label("Checking downloads? You can save a local ZIP now.", 14, "#cec5dc", false, true);
+    l->addWidget(status);
+    auto cards = ::scroll(l, 8, 1);
+    QMap<Str, QLabel *> checks;
     for (auto id : state["active"].toArray()) {
         auto m = findMod(id.toString());
+        auto frame = new QFrame;
+        frame->setObjectName("card");
+        auto parts = box(frame, 14, 12, 5);
+        parts->addWidget(label(m["name"].toString() + "   v" + m["version"].toString(), 15,
+                               "#f6f2fa", true, true));
+        auto result = label("Checking?", 13, "#bfb6d0", false, true);
+        checks.insert(id.toString(), result);
+        parts->addWidget(result);
         QStringList configs;
         for (auto n : m["availableConfigs"].toArray())
             configs << n.toString();
-        lines.append(Array{m["name"].toString() + "   v" + m["version"].toString(),
-                           configs.isEmpty() ? Str("No saved config") : configs.join(", "), false});
+        if (!configs.isEmpty())
+            parts->addWidget(label("Settings: " + configs.join(", "), 13, "#cec5dc", false, true));
+        cards->addWidget(frame);
     }
-    bool settings = true;
-    if (!shareDialog("Share " + current,
-                     "BeastManager will check each download before saving. Shared settings include "
-                     "complete config files. Review them for private values first.",
-                     lines, "Check downloads", "Include saved mod settings", settings))
-        return;
-    background({{"op", "export"}, {"settings", settings}}, [this](QJsonValue j) {
-        auto d = j["doc"];
-        auto errors = j["errors"].toObject();
-        Array lines;
-        for (auto id : state["active"].toArray()) {
-            auto k = id.toString();
-            lines.append(Array{d["names"][k].toString() + "   v" + d["mods"][k].toString(),
-                               errors.value(k).toString("Verified download"), errors.contains(k)});
-        }
-        bool bundle = false;
-        auto hint = errors.isEmpty()
-                        ? Str("All downloads verified. Send the profile JSON to your friend.")
-                        : Str("Automatic download unavailable for %1. Only redistribute mods you have "
-                              "permission to share. Include them below to send one ZIP with the profile "
-                              "and missing mods. Otherwise, send just the JSON.")
-                              .arg(errors.size());
-        if (!shareDialog("Export profile", hint, lines, "Save profile",
-                         errors.isEmpty() ? "" : "Include unavailable mods in one profile ZIP", bundle))
-            return;
-        auto path = QFileDialog::getSaveFileName(this, "Share profile",
-                                                 root + (bundle ? "/profile.zip" : "/profile.json"),
-                                                 bundle ? "Profile bundle (*.zip)" : "JSON (*.json)");
-        if (!path.isEmpty())
-            call({{"op", "saveProfile"}, {"path", path}, {"bundle", bundle}, {"job", j}});
+    cards->addStretch();
+    auto settings = new QCheckBox("Include saved mod settings");
+    settings->setChecked(true);
+    l->addWidget(settings);
+    auto missing = new QCheckBox("Include unavailable mods in the exported ZIP");
+    l->addWidget(missing);
+    missing->hide();
+    l->addWidget(label("Local ZIP includes every active mod for offline use. Review settings for "
+                       "private values and only redistribute mods you have permission to share.",
+                       13, "#ffc781", false, true));
+    auto save = btn("Export JSON", [&] { dialog.accept(); }, "primary");
+    save->setEnabled(false);
+    save->setDefault(true);
+    auto local = btn("Save local ZIP", [&] { dialog.done(2); });
+    row(l, {local, nullptr, btn("Cancel", [&] { dialog.reject(); }), save});
+    settings->setFocus();
+    connect(missing, &QCheckBox::toggled, save, [save](bool on) {
+        save->setText(on ? "Export ZIP" : "Export JSON");
     });
-    setWindowTitle("BeastManager — Verifying profile downloads…");
+
+    // The worker only owns its result. Closing the dialog disconnects the UI callback.
+    auto result = std::make_shared<Obj>();
+    auto worker = QThread::create([result] { *result = query({{"op", "export"}, {"settings", false}}); });
+    Obj job;
+    connect(worker, &QThread::finished, &dialog, [=, &job] {
+        if (result->contains("error")) {
+            status->setText(result->value("error").toString());
+            for (auto check : checks)
+                check->setText("Check failed");
+            return;
+        }
+        job = result->value("result").toObject();
+        auto errors = job.value("errors").toObject();
+        for (auto it = checks.begin(); it != checks.end(); ++it)
+            it.value()->setText(errors.value(it.key()).toString("Verified download"));
+        missing->setVisible(!errors.isEmpty());
+        status->setText(errors.isEmpty() ? "All downloads verified."
+                         : Str("%1 unavailable. Include them below or send just the JSON.").arg(errors.size()));
+        save->setEnabled(true);
+    });
+    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    worker->start();
+    int choice = dialog.exec();
+    if (!choice)
+        return;
+    bool offline = choice == 2;
+    bool bundle = offline || missing->isChecked();
+    auto path = QFileDialog::getSaveFileName(this, "Export profile",
+                    root + (bundle ? "/profile.zip" : "/profile.json"),
+                    bundle ? "Profile bundle (*.zip)" : "JSON (*.json)");
+    if (!path.isEmpty())
+        call({{"op", offline ? "saveLocal" : "saveProfile"}, {"settings", settings->isChecked()},
+              {"path", path}, {"bundle", bundle}, {"job", job}});
 }
 void openProfile(bool compare, Str path = {}) {
     if (shareBusy())
         return;
-    if (path.isEmpty())
-        path = QFileDialog::getOpenFileName(this, "Open profile", root, "Profiles (*.json *.zip)");
+    if (path.isEmpty() && !compare) {
+        auto paths = QFileDialog::getOpenFileNames(this, "Import profile or mod ZIPs", root,
+                                                  "Profile or mod ZIPs (*.json *.zip *.ZIP)");
+        if (paths.size() > 1) {
+            for (const auto &file : paths)
+                if (!file.endsWith(".zip", Qt::CaseInsensitive))
+                    throw Str("Select one profile JSON or multiple mod ZIPs.");
+            return importPaths(paths);
+        }
+        path = paths.value(0);
+    } else if (path.isEmpty())
+        path = QFileDialog::getOpenFileName(this, "Open profile", root, "Profiles (*.json *.zip *.ZIP)");
     if (path.isEmpty())
         return;
     auto review = call({{"op", "openProfile"}, {"path", path}, {"compare", compare}});
@@ -323,14 +377,23 @@ void reviewJob(Obj review, Str path = {}) {
     j["name"] = name;
     j["settings"] = settings;
     background({{"op", "activate"}, {"job", j}, {"path", path}, {"embedded", review["embedded"]}},
-               [this](QJsonValue) { navigate("Profiles"); });
+               [this](QJsonValue result) {
+                   navigate("Profiles");
+                   QStringList issues;
+                   for (QJsonValue item : result["missing"].toArray())
+                       issues << item["text"].toString();
+                   if (!issues.isEmpty())
+                       QMessageBox::information(this, "Profile pending",
+                           "Your active profile is unchanged. Retry or add the matching ZIPs.\n\n" +
+                           issues.mid(0, 10).join("\n"));
+               });
     setWindowTitle("BeastManager — Downloading profile mods…");
 }
 void addShared(Obj job, QStringList paths = {}) {
     if (shareBusy())
         return;
     if (paths.isEmpty())
-        paths = QFileDialog::getOpenFileNames(this, "Add missing mods or bundle", root, "ZIP (*.zip)");
+        paths = QFileDialog::getOpenFileNames(this, "Add missing mods or bundle", root, "ZIP (*.zip *.ZIP)");
     if (paths.isEmpty())
         return;
     auto result = call({{"op", "batch"}, {"job", job}, {"paths", Array::fromStringList(paths)}});
