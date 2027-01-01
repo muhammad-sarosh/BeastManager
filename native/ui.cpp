@@ -203,7 +203,19 @@ class Window : public QMainWindow {
         return QMessageBox::question(this, "Chained Beasts", text) == QMessageBox::Yes;
     }
     QPushButton *btn(Str t, Action f, Str style = "") {
-        auto b = new QPushButton(t);
+        struct MenuButton final : QPushButton {
+            using QPushButton::QPushButton;
+            void keyPressEvent(QKeyEvent *event) override {
+                if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) &&
+                    !(event->modifiers() & ~Qt::KeypadModifier)) {
+                    if (!event->isAutoRepeat())
+                        menu() ? showMenu() : click();
+                    return;
+                }
+                QPushButton::keyPressEvent(event);
+            }
+        };
+        auto b = new MenuButton(t);
         b->setObjectName(style);
         b->setCursor(Qt::PointingHandCursor);
         connect(b, &QPushButton::clicked, this, [this, f] { run(f); });
