@@ -27,10 +27,50 @@ static QLabel *label(Str t, int size = 14, Str color = "#f6f2fa", bool bold = fa
     auto w = new QLabel;
     w->setTextFormat(Qt::PlainText);
     w->setText(t);
-    w->setStyleSheet(
-        Str("color:%1;font-size:%2px;font-weight:%3").arg(color).arg(size).arg(bold ? 700 : 400));
+    if (size == 14 && !bold && color == "#f6f2fa") {
+        // Inherits QWidget default styling without per-widget stylesheet parsing.
+    } else if (size == 17 && bold && color == "#f6f2fa") {
+        w->setObjectName("l17b");
+    } else if (size == 13 && !bold && color == "#b5a9c6") {
+        w->setObjectName("l13v");
+    } else if (size == 13 && !bold && color == "#c3bbcf") {
+        w->setObjectName("l13d");
+    } else if (size == 12 && !bold && color == "#ccabdf") {
+        w->setObjectName("l12s");
+    } else if (size == 12 && !bold && color == "#baaaca") {
+        w->setObjectName("l12l");
+    } else if (size == 18 && bold && color == "#f6f2fa") {
+        w->setObjectName("l18b");
+    } else if (size == 15 && bold && color == "#f6f2fa") {
+        w->setObjectName("l15b");
+    } else if (size == 16 && bold && color == "#f6f2fa") {
+        w->setObjectName("l16b");
+    } else if (size == 14 && !bold && color == "#c3bbcf") {
+        w->setObjectName("l14m");
+    } else if (size == 14 && !bold && color == "#d3bfdc") {
+        w->setObjectName("l14p");
+    } else if (size == 14 && !bold && color == "#bcb1cb") {
+        w->setObjectName("l14b");
+    } else if (size == 13 && !bold && color == "#bcb1cb") {
+        w->setObjectName("l13b");
+    } else {
+        w->setStyleSheet(
+            Str("color:%1;font-size:%2px;font-weight:%3").arg(color).arg(size).arg(bold ? 700 : 400));
+    }
     w->setWordWrap(wrap);
     return w;
+}
+static QPixmap cachedIcon(const Str &path, int target) {
+    static QHash<QPair<Str, int>, QPixmap> cache;
+    QPair<Str, int> key{path, target};
+    auto it = cache.constFind(key);
+    if (it != cache.constEnd())
+        return *it;
+    QPixmap image;
+    if (!path.isEmpty() && image.load(path, "PNG") && !image.isNull())
+        image = image.scaled(target, target, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    cache.insert(key, image);
+    return image;
 }
 static QVBoxLayout *box(QWidget *w, int x, int y, int gap = 12) {
     auto l = new QVBoxLayout(w);
@@ -52,8 +92,8 @@ static QHBoxLayout *row(QBoxLayout *l, std::initializer_list<QWidget *> items) {
 }
 static void divider(QBoxLayout *l) {
     auto w = new QFrame;
+    w->setObjectName("div");
     w->setFixedHeight(1);
-    w->setStyleSheet("background:#393444");
     l->addWidget(w);
 }
 static QVBoxLayout *scroll(QBoxLayout *parent, int gap = 12, int stretch = 0) {
@@ -275,7 +315,6 @@ class Window : public QMainWindow {
         leave = {};
         setAcceptDrops(true);
         auto center = new QWidget;
-        setCentralWidget(center);
         auto h = new QHBoxLayout(center);
         h->setContentsMargins(0, 0, 0, 0);
         h->setSpacing(0);
@@ -360,14 +399,23 @@ class Window : public QMainWindow {
         }
         list = ::scroll(l);
         if (page == "Library") {
-            for (QJsonValue item : state["mods"].toArray()) {
-                auto w = card(item.toObject());
+            auto mods = state["mods"].toArray();
+            auto cards = std::make_shared<QVector<QPair<Str, QWidget *>>>();
+            cards->reserve(mods.size());
+            for (QJsonValue item : mods) {
+                auto obj = item.toObject();
+                auto w = card(obj);
                 list->addWidget(w);
-                auto n = item["name"].toString().toLower();
-                connect(search, &QLineEdit::textChanged, w,
-                        [n, w](Str t) { w->setVisible(n.contains(t.toLower())); });
+                cards->append({obj["name"].toString().toLower(), w});
             }
-            if (state["mods"].toArray().isEmpty()) {
+            if (!cards->isEmpty()) {
+                connect(search, &QLineEdit::textChanged, center, [cards](Str t) {
+                    auto q = t.toLower();
+                    for (const auto &entry : *cards)
+                        entry.second->setVisible(entry.first.contains(q));
+                });
+            }
+            if (mods.isEmpty()) {
                 list->addWidget(
                     label("Your library is empty. Drop a mod ZIP here or import one from disk.", 16));
                 row(list, {btn("Import ZIP", [this] { manual(); }, "primary"), nullptr});
@@ -377,18 +425,15 @@ class Window : public QMainWindow {
         else
             settings();
         list->addStretch();
+        setCentralWidget(center);
     }
     QLabel *emblem(Obj mod = {}, int size = 32) {
-        auto icon = label("");
+        auto icon = new QLabel;
+        icon->setObjectName("emblem");
         icon->setFixedSize(size, size);
         icon->setAlignment(Qt::AlignCenter);
-        icon->setStyleSheet("background:#373044;border-radius:7px");
-        QPixmap image;
-        if (mod.contains("icon"))
-            image.load(mod["icon"].toString(), "PNG");
-        icon->setPixmap(image.isNull() ? glyph(mod.isEmpty() ? "Settings" : "mod", size - 12)
-                                       : image.scaled(size - 8, size - 8, Qt::KeepAspectRatio,
-                                                      Qt::SmoothTransformation));
+        QPixmap image = mod.contains("icon") ? cachedIcon(mod["icon"].toString(), size - 8) : QPixmap();
+        icon->setPixmap(image.isNull() ? glyph(mod.isEmpty() ? "Settings" : "mod", size - 12) : image);
         return icon;
     }
     QVBoxLayout *panel() {
@@ -446,14 +491,12 @@ class Window : public QMainWindow {
         auto l = box(frame, 20, 16, 9);
         auto k = v["id"].toString();
         bool active = v["enabled"].toBool();
-        auto badge = emblem(v, 55);
-        badge->setStyleSheet("background:#393048;border-radius:12px");
-        QPixmap image;
-        if (v.contains("icon"))
-            image.load(v["icon"].toString(), "PNG");
-        badge->setPixmap(image.isNull()
-                             ? glyph("mod", 28)
-                             : image.scaled(46, 46, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        auto badge = new QLabel;
+        badge->setObjectName("badge55");
+        badge->setFixedSize(55, 55);
+        badge->setAlignment(Qt::AlignCenter);
+        QPixmap image = v.contains("icon") ? cachedIcon(v["icon"].toString(), 46) : QPixmap();
+        badge->setPixmap(image.isNull() ? glyph("mod", 28) : image);
         auto r = row(l, {badge});
         auto col = new QVBoxLayout;
         r->addLayout(col, 1);
@@ -486,10 +529,8 @@ class Window : public QMainWindow {
                                 : p == "nexus"  ? "Nexus Mods"
                                                 : "Update feed") +
                                 " ↗",
-                            [home] { QDesktopServices::openUrl(QUrl(home)); });
+                            [home] { QDesktopServices::openUrl(QUrl(home)); }, "link");
             link->setToolTip(home);
-            link->setStyleSheet(
-                "color:#d0b6eb;background:transparent;border:none;padding:3px;font-size:12px");
             foot->addWidget(link);
         } else
             foot->addWidget(label("Local ZIP", 12, "#baaaca"));

@@ -11,7 +11,8 @@ def read(k):
 
 data = {k: read(k) for k in ("Python", "Rust")}
 for k, d in data.items():
-    d["state"] = read("paired")[k]
+    for key in ("state", "edit"):
+        d[key] = read("paired")[key][k]
     for n in (0, 100):
         rows = [r for r in read("startup") if r[0] == k and r[1] == n and r[2] > 0]
         for i, key in enumerate(["ready", "rss", "cpu", "peak"], 3):
@@ -61,7 +62,8 @@ groups = {
         "bundle": "Write profile bundle",
         "import": "Open profile bundle",
         "load": "Load 100-mod state",
-        "state": "Save one-mod state",
+        "state": "Save unchanged state",
+        "edit": "Save profile rename",
     },
     "Settings and network": {
         "config": "Read 200 settings",

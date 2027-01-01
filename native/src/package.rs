@@ -10,13 +10,27 @@ pub fn safe(n: &str) -> Result<()> {
     static DEVICE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$").unwrap());
     for s in n.split('/') {
-        ensure!(
-            !s.is_empty()
-                && s.chars().count() <= 120
+        let bytes = s.as_bytes();
+        let valid_chars = if s.is_ascii() {
+            bytes.len() <= 120
+                && !matches!(bytes.last(), Some(b' ' | b'.'))
+                && bytes.iter().all(|&b| {
+                    b.is_ascii_alphanumeric()
+                        || matches!(b, b'_' | b'.' | b' ' | b'+' | b'(' | b')' | b'-')
+                })
+        } else {
+            s.chars().count() <= 120
                 && !s.ends_with([' ', '.'])
                 && s.chars()
                     .all(|c| c.is_alphanumeric() || "_. +()-".contains(c))
-                && !DEVICE.is_match(s),
+        };
+        let maybe_device = bytes.len() >= 3
+            && matches!(
+                bytes[0],
+                b'c' | b'C' | b'p' | b'P' | b'a' | b'A' | b'n' | b'N' | b'l' | b'L'
+            );
+        ensure!(
+            !bytes.is_empty() && valid_chars && (!maybe_device || !DEVICE.is_match(s)),
             "Unsafe path {n}"
         );
     }
@@ -198,16 +212,15 @@ pub fn entry<R: Read + std::io::Seek>(
 }
 pub fn pack(files: Vec<(String, Vec<u8>)>, compress: bool) -> Result<Vec<u8>> {
     let mut z = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = if compress {
+        SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated)
+            .compression_level(Some(1))
+    } else {
+        SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)
+    };
     for (name, b) in files {
-        let method = if compress {
-            zip::CompressionMethod::Deflated
-        } else {
-            zip::CompressionMethod::Stored
-        };
-        z.start_file(
-            name,
-            SimpleFileOptions::default().compression_method(method),
-        )?;
+        z.start_file(name, options)?;
         z.write_all(&b)?;
     }
     Ok(z.finish()?.into_inner())
@@ -230,11 +243,7 @@ impl Package {
     pub fn unpack(raw: &[u8]) -> Result<Self> {
         let mut z = checked_archive(raw, true)?;
         ensure!(z.len() < 6000, "Package too large");
-        let mut size = 0u64;
-        for i in 0..z.len() {
-            size = size.saturating_add(z.by_index_raw(i)?.size());
-        }
-        ensure!(size < 600_000_000, "Package too large");
+        let size = 600_000_000u64;
         let mut seen = HashSet::new();
         let mut files = Vec::new();
         for name in z.file_names().map(str::to_owned).collect::<Vec<_>>() {

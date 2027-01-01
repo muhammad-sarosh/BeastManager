@@ -93,15 +93,19 @@ fn number(kind: &str, s: &str) -> Result<Decimal> {
     }
     Ok(n)
 }
-fn validate(f: &V, value: &str) -> Result<()> {
+fn validate_parts(
+    kind: &str,
+    choices: &[&str],
+    flags: bool,
+    limits: Option<(&str, &str)>,
+    value: &str,
+) -> Result<()> {
     ensure!(!value.contains(['\r', '\n', '\0']), "Use a single line.");
     ensure!(value.trim() == value, "Remove spaces at the start or end.");
-    let kind = txt(&f["kind"]);
-    let choices = arr(&f["choices"])?;
     if !choices.is_empty() {
-        let ok = |v: &str| choices.iter().any(|c| c == v);
+        let ok = |v: &str| choices.contains(&v);
         ensure!(
-            if f["flags"] == true {
+            if flags {
                 value.split(',').all(|x| ok(x.trim()))
             } else {
                 ok(value)
@@ -113,6 +117,7 @@ fn validate(f: &V, value: &str) -> Result<()> {
             value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("false"),
             "Expected true or false."
         );
+        return Ok(());
     } else if kind == "String" {
         return Ok(());
     } else {
@@ -123,9 +128,7 @@ fn validate(f: &V, value: &str) -> Result<()> {
     }
     if int_range(kind).is_some() || float_limit(kind).is_some() {
         let v = number(kind, value)?;
-        if f["limits"].is_array() {
-            let lo = txt(&f["limits"][0]);
-            let hi = txt(&f["limits"][1]);
+        if let Some((lo, hi)) = limits {
             ensure!(
                 number(kind, lo)?.le(&v) && v.le(&number(kind, hi)?),
                 "Enter a value from {lo} to {hi}."
@@ -134,7 +137,40 @@ fn validate(f: &V, value: &str) -> Result<()> {
     }
     Ok(())
 }
+fn validate(f: &V, value: &str) -> Result<()> {
+    let kind = txt(&f["kind"]);
+    let raw_choices = f.get("choices").and_then(V::as_array);
+    let choices: Vec<&str> = raw_choices
+        .into_iter()
+        .flatten()
+        .map(txt)
+        .collect();
+    let limits = f["limits"]
+        .as_array()
+        .filter(|a| a.len() >= 2)
+        .map(|a| (txt(&a[0]), txt(&a[1])));
+    validate_parts(kind, &choices, f["flags"] == true, limits, value)
+}
 fn title(s: &str) -> String {
+    if s.is_ascii() {
+        let b = s.as_bytes();
+        let mut out = String::with_capacity(b.len() + 4);
+        let mut prev = b' ';
+        for i in 0..b.len() {
+            let c = b[i];
+            if c.is_ascii_uppercase()
+                && (prev.is_ascii_lowercase()
+                    || prev.is_ascii_digit()
+                    || (prev.is_ascii_uppercase()
+                        && b.get(i + 1).is_some_and(u8::is_ascii_lowercase)))
+            {
+                out.push(' ');
+            }
+            out.push(if c == b'_' { ' ' } else { c as char });
+            prev = c;
+        }
+        return out;
+    }
     let mut chars = s.chars().peekable();
     let mut out = String::with_capacity(s.len());
     let mut prev = ' ';
@@ -152,31 +188,22 @@ fn title(s: &str) -> String {
     }
     out
 }
-fn scan(text: &str) -> V {
-    let mut fields = vec![];
-    let mut skipped = 0;
-    let mut seen = HashSet::new();
-    let mut section = "";
-    let mut comments = Vec::new();
-    let mut offset = 0;
-    for (i, line) in text
-        .split_inclusive([
-            '\r', '\n', '\u{b}', '\u{c}', '\u{1c}', '\u{1d}', '\u{1e}', '\u{85}', '\u{2028}',
-            '\u{2029}',
-        ])
-        .enumerate()
-    {
-        let end = offset + line.len();
-        let start = offset;
-        offset = end;
-        if line == "\n" && text[..start].ends_with('\r') {
-            continue;
-        }
+fn scan<'a>(text: &'a str) -> V {
+    let est = (text.len() / 48).min(512);
+    let mut fields = Vec::with_capacity(est);
+    let mut skipped = 0usize;
+    let mut seen: HashSet<(&'a str, &'a str)> = HashSet::with_capacity(est);
+    let mut section: &'a str = "";
+    let mut comments: Vec<&'a str> = Vec::with_capacity(8);
+    let mut desc = String::new();
+    let mut choices: Vec<&'a str> = Vec::new();
+
+    let mut process_line = |i: usize, start: usize, line: &'a str| -> bool {
         let body = line.trim_end_matches(['\r', '\n']);
         let s = body.trim();
         if s.starts_with('#') {
             comments.push(s);
-            continue;
+            return true;
         }
         if let Some(header) = s.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
             section = header.trim();
@@ -186,17 +213,20 @@ fn scan(text: &str) -> V {
                 if !seen.insert((section, key)) {
                     fields.clear();
                     skipped += 1;
-                    break;
+                    return false;
                 }
                 let mut kind = "";
                 let mut default = None;
                 let mut acceptable = None;
                 let mut range = None;
-                let mut desc = vec![];
                 let mut flags = false;
+                desc.clear();
                 for c in comments.drain(..) {
                     if let Some(v) = c.strip_prefix("##") {
-                        desc.push(v.trim());
+                        if !desc.is_empty() {
+                            desc.push(' ');
+                        }
+                        desc.push_str(v.trim());
                     } else if c.starts_with("# Multiple values") {
                         flags = true;
                     } else if let Some((k, v)) = c[1..].split_once(':') {
@@ -209,74 +239,147 @@ fn scan(text: &str) -> V {
                         }
                     }
                 }
-                let choices = acceptable
-                    .map(|x| x.split(',').map(str::trim).collect::<Vec<_>>())
-                    .unwrap_or_default();
-                let limits = range.map(|s| {
-                    s.strip_prefix("From ")
-                        .unwrap_or(s)
-                        .split(" to ")
-                        .collect::<Vec<_>>()
-                });
+                choices.clear();
+                if let Some(x) = acceptable {
+                    choices.extend(x.split(',').map(str::trim));
+                }
+                let mut limits_pair = None;
+                let mut bad_limits = false;
+                if let Some(s) = range {
+                    let mut parts = s.strip_prefix("From ").unwrap_or(s).split(" to ");
+                    match (parts.next(), parts.next(), parts.next()) {
+                        (Some(lo), Some(hi), None)
+                            if int_range(kind).is_some() || float_limit(kind).is_some() =>
+                        {
+                            limits_pair = Some((lo, hi));
+                        }
+                        _ => bad_limits = true,
+                    }
+                }
                 if key.is_empty()
                     || section.is_empty()
                     || body.contains('\0')
                     || kind.is_empty()
                     || choices.contains(&"")
                     || (flags && choices.is_empty())
-                    || limits.as_ref().is_some_and(|v| {
-                        v.len() != 2 || (int_range(kind).is_none() && float_limit(kind).is_none())
-                    })
+                    || bad_limits
                 {
                     skipped += 1;
-                    continue;
+                    return true;
                 }
-                let slider = int_range(kind).is_some()
-                    && limits.as_ref().is_some_and(|v| {
-                        v.iter()
-                            .all(|s| s.parse::<i64>().is_ok_and(|n| n.unsigned_abs() < 1 << 30))
-                    });
                 let value = raw.trim();
-                let mut field = Map::with_capacity(13);
-                for (name, data) in [
-                    ("index", V::from(i)),
-                    ("section", V::from(section)),
-                    ("key", V::from(key)),
-                    ("title", V::String(title(key))),
-                    ("value", V::from(value)),
-                    ("kind", V::from(kind)),
-                    ("description", V::from(desc.join(" ").trim())),
-                    ("choices", json!(choices)),
-                    ("flags", V::Bool(flags)),
-                    ("limits", json!(limits)),
-                    ("slider", V::Bool(slider)),
-                    (
-                        "start",
-                        V::from(start + body.len() - raw.trim_start().len()),
-                    ),
-                ] {
-                    field.insert(name.to_owned(), data);
-                }
-                let mut f = V::Object(field);
-                if validate(&f, value).is_err() {
+                if validate_parts(kind, &choices, flags, limits_pair, value).is_err() {
                     skipped += 1;
-                    continue;
+                    return true;
                 }
-                if let Some(x) = default
-                    && validate(&f, x).is_ok()
-                {
-                    f["default"] = json!(x);
+                let valid_default = default
+                    .filter(|&x| validate_parts(kind, &choices, flags, limits_pair, x).is_ok());
+                let slider = int_range(kind).is_some()
+                    && limits_pair.is_some_and(|(lo, hi)| {
+                        lo.parse::<i64>().is_ok_and(|n| n.unsigned_abs() < 1 << 30)
+                            && hi.parse::<i64>().is_ok_and(|n| n.unsigned_abs() < 1 << 30)
+                    });
+                let desc_trimmed = desc.trim();
+                let cap = 7
+                    + usize::from(!desc_trimmed.is_empty())
+                    + usize::from(!choices.is_empty())
+                    + usize::from(flags)
+                    + usize::from(limits_pair.is_some())
+                    + usize::from(slider)
+                    + usize::from(valid_default.is_some());
+                let mut field = Map::with_capacity(cap);
+                field.insert("index".to_owned(), V::from(i));
+                field.insert("section".to_owned(), V::String(section.to_owned()));
+                field.insert("key".to_owned(), V::String(key.to_owned()));
+                field.insert("title".to_owned(), V::String(title(key)));
+                field.insert("value".to_owned(), V::String(value.to_owned()));
+                field.insert("kind".to_owned(), V::String(kind.to_owned()));
+                field.insert(
+                    "start".to_owned(),
+                    V::from(start + body.len() - raw.trim_start().len()),
+                );
+                if !desc_trimmed.is_empty() {
+                    field.insert("description".to_owned(), V::String(desc_trimmed.to_owned()));
                 }
-                fields.push(f);
+                if !choices.is_empty() {
+                    field.insert(
+                        "choices".to_owned(),
+                        V::Array(choices.iter().map(|&c| V::String(c.to_owned())).collect()),
+                    );
+                }
+                if flags {
+                    field.insert("flags".to_owned(), V::Bool(true));
+                }
+                if let Some((lo, hi)) = limits_pair {
+                    field.insert(
+                        "limits".to_owned(),
+                        V::Array(vec![V::String(lo.to_owned()), V::String(hi.to_owned())]),
+                    );
+                }
+                if slider {
+                    field.insert("slider".to_owned(), V::Bool(true));
+                }
+                if let Some(x) = valid_default {
+                    field.insert("default".to_owned(), V::String(x.to_owned()));
+                }
+                fields.push(V::Object(field));
             } else {
                 skipped += 1;
             }
         }
         comments.clear();
+        true
+    };
+
+    let has_special_breaks = text
+        .as_bytes()
+        .iter()
+        .any(|&b| b >= 0x80 || matches!(b, 0x0b | 0x0c | 0x1c..=0x1e));
+    if !has_special_breaks {
+        let bytes = text.as_bytes();
+        let mut pos = 0;
+        let mut i = 0;
+        while pos < bytes.len() {
+            let start = pos;
+            while pos < bytes.len() && bytes[pos] != b'\n' && bytes[pos] != b'\r' {
+                pos += 1;
+            }
+            if pos < bytes.len() {
+                if bytes[pos] == b'\r' && bytes.get(pos + 1) == Some(&b'\n') {
+                    pos += 2;
+                } else {
+                    pos += 1;
+                }
+            }
+            if !process_line(i, start, &text[start..pos]) {
+                break;
+            }
+            i += 1;
+        }
+    } else {
+        let mut offset = 0;
+        for (i, line) in text
+            .split_inclusive([
+                '\r', '\n', '\u{b}', '\u{c}', '\u{1c}', '\u{1d}', '\u{1e}', '\u{85}', '\u{2028}',
+                '\u{2029}',
+            ])
+            .enumerate()
+        {
+            let start = offset;
+            offset += line.len();
+            if line == "\n" && text[..start].ends_with('\r') {
+                continue;
+            }
+            if !process_line(i, start, line) {
+                break;
+            }
+        }
     }
-    let mut data = json!({"skipped": skipped});
-    data["fields"] = V::Array(fields);
-    data
+
+    let mut data = Map::with_capacity(4);
+    data.insert("skipped".to_owned(), V::from(skipped));
+    data.insert("fields".to_owned(), V::Array(fields));
+    V::Object(data)
 }
 fn render(text: &str, fields: &V, changes: &V) -> Result<String> {
     let mut out = text.to_owned();
