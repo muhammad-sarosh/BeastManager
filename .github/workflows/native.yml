@@ -46,13 +46,31 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           rustup default stable
-          python -m pip install aqtinstall
-          if ($LASTEXITCODE) { exit 1 }
           $sdk = Join-Path $env:RUNNER_TEMP qt
-          python -m aqt install-qt ${{ matrix.host }} desktop 6.12.1 ${{ matrix.arch }} -O $sdk --archives qtbase qtsvg ${{ runner.os == 'Linux' && 'qtwayland icu' || '' }}
-          if ($LASTEXITCODE) { exit 1 }
+          if ($IsWindows) {
+            # Qt splits the Windows SDK by compiler in the online repository.
+            $base = 'https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6121/qt6_6121_msvc2022_64/qt.qt6.6121.win64_msvc2022_64'
+            $hashes = @{
+              qtbase = '7e96dac9569f350c4e328be9f4a53ed18175ebfeec3e997cdd16832582ceb71e'
+              qtsvg = 'a45551f4e5876ad1b2cd8d969967f78f5040f3c31cf9991892a3da130b8ee739'
+              qttools = '38870d9905d612d6801d2b2e0d2a1e48dc84a641f0674ee7106df3a80f820215'
+            }
+            foreach ($module in $hashes.Keys) {
+              $file = "6.12.1-0-202611180427$module-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z"
+              curl.exe -fsSL --retry 3 "$base/$file" -o "$module.7z"
+              if ($LASTEXITCODE -or (Get-FileHash "$module.7z").Hash -ne $hashes[$module]) { throw "Invalid $module archive" }
+              7z x -y "$module.7z" "-o$sdk"
+              if ($LASTEXITCODE) { exit 1 }
+            }
+          } else {
+            python -m pip install aqtinstall
+            if ($LASTEXITCODE) { exit 1 }
+            python -m aqt install-qt linux desktop 6.12.1 linux_gcc_64 -O $sdk --archives qtbase qtsvg qtwayland icu
+            if ($LASTEXITCODE) { exit 1 }
+          }
           $qt = (Get-ChildItem "$sdk/6.12.1" -Directory | Where-Object { Test-Path "$_/include/QtCore" } | Select-Object -First 1).FullName
           if (!$qt) { throw 'Qt SDK missing' }
+          if ($IsWindows) { "[Paths]`nPrefix=.." | Set-Content "$qt/bin/qt.conf" -Encoding ascii }
           "QT_ROOT=$qt" >> $env:GITHUB_ENV
           "$qt/bin" >> $env:GITHUB_PATH
           "QT_LIB_DIR=$qt/lib" >> $env:GITHUB_ENV
