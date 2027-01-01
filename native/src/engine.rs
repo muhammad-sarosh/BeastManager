@@ -116,12 +116,28 @@ impl Manager {
     }
     pub fn path(&self, n: &str) -> Result<PathBuf> {
         safe(n)?;
-        let root = self.game.canonicalize()?;
         let mut p = self.game.clone();
         for part in n.split('/') {
             p.push(part);
-            if p.is_symlink() || p.try_exists()? {
-                ensure!(p.canonicalize()?.starts_with(&root), "Unsafe destination");
+            // Only links can redirect a validated single path component.
+            // Windows junctions and other reparse points also need resolving.
+            let metadata = match p.symlink_metadata() {
+                Ok(m) => m,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e.into()),
+            };
+            #[cfg(windows)]
+            let redirected = {
+                use std::os::windows::fs::MetadataExt;
+                metadata.file_attributes() & 0x400 != 0
+            };
+            #[cfg(not(windows))]
+            let redirected = metadata.is_symlink();
+            if redirected {
+                ensure!(
+                    p.canonicalize()?.starts_with(self.game.canonicalize()?),
+                    "Unsafe destination"
+                );
             }
         }
         ensure!(!p.is_symlink(), "Unsafe destination");
@@ -243,10 +259,18 @@ impl Manager {
         ensure!(old["game"] == self.s["game"], "Game location changed");
         let mut delta = Files::new();
         let mut prior = Files::new();
+        // Reuse the exact bytes checked before writing. Bound retained memory
+        // even for large installations and revalidate uncached blobs on use.
+        let mut staged = HashMap::new();
+        let mut budget = 32 * 1024 * 1024usize;
         for (n, h) in changes {
             if before[&n] != h {
                 if !h.is_null() {
-                    self.read(&h)?;
+                    let bytes = self.read(&h)?;
+                    if bytes.len() <= budget {
+                        budget -= bytes.len();
+                        staged.insert(n.clone(), bytes);
+                    }
                 }
                 prior.insert(n.clone(), before[&n].clone());
                 delta.insert(n, h);
@@ -265,7 +289,11 @@ impl Manager {
         atomic(&undo, &serde_json::to_vec(&(&old, &prior, &delta))?)?;
         let result = (|| -> Result<()> {
             for (n, h) in &delta {
-                self.write(n, h)?;
+                if let Some(bytes) = staged.remove(n) {
+                    atomic(&self.path(n)?, &bytes)?;
+                } else {
+                    self.write(n, h)?;
+                }
                 written.push(n);
             }
             self.save()

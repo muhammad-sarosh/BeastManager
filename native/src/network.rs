@@ -73,7 +73,18 @@ pub fn download(
             );
             builder = builder.no_proxy().resolve_to_addrs(host, &addresses);
         }
-        let mut request = builder.build()?.get(url.clone());
+        // Reuse TLS sessions for ordinary checks. Shared URLs must retain
+        // their per-hop DNS pinning, and downloads use a longer timeout.
+        static CHECKS: std::sync::OnceLock<reqwest::blocking::Client> = std::sync::OnceLock::new();
+        let client = if shared || nexus || progress.is_some() {
+            builder.build()?
+        } else if let Some(client) = CHECKS.get() {
+            client.clone()
+        } else {
+            let client = builder.build()?;
+            CHECKS.get_or_init(|| client).clone()
+        };
+        let mut request = client.get(url.clone());
         if nexus {
             ensure!(
                 url.host_str() == Some("api.nexusmods.com"),

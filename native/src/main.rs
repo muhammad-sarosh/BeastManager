@@ -1,4 +1,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+#[cfg(windows)]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use anyhow::{Context, Result, bail, ensure};
 use regex::Regex;
 use serde_json::{Map, Value as V, json};
@@ -100,6 +104,24 @@ fn obj(v: &V) -> Result<&Map<String, V>> {
 fn arr(v: &V) -> Result<&Vec<V>> {
     v.as_array().context("Invalid list")
 }
+#[cfg(windows)]
+fn atomic(path: &Path, b: &[u8]) -> Result<()> {
+    let parent = path.parent().context("Invalid path")?;
+    fs::create_dir_all(parent)?;
+    // A normal, exclusively created sibling avoids having to clear Windows
+    // temporary attributes before the same-volume replacement.
+    let tmp = parent.join(format!("{}.tmp", uuid::Uuid::new_v4().simple()));
+    let mut file = fs::File::create_new(&tmp)?;
+    let result = file.write_all(b);
+    drop(file);
+    if let Err(error) = result.and_then(|_| fs::rename(&tmp, path)) {
+        let _ = fs::remove_file(tmp);
+        return Err(error.into());
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
 fn atomic(path: &Path, b: &[u8]) -> Result<()> {
     let parent = path.parent().context("Invalid path")?;
     fs::create_dir_all(parent)?;

@@ -18,6 +18,25 @@ const CHUNK: usize = 128 * 1024;
 const IMAGE: &[u8] = include_bytes!("assembly.b3");
 const META: &[u8] = include_bytes!("metadata.b3");
 
+// DuplicateHandle shares a synchronous file position. ReOpenFile creates an
+// independent file object while retaining the original file identity.
+#[cfg(windows)]
+fn reader(file: &File) -> Option<File> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle};
+    use windows_sys::Win32::{Foundation::INVALID_HANDLE_VALUE, Storage::FileSystem::*};
+    // SAFETY: file is borrowed throughout the call. A successful handle is
+    // newly owned and transferred exactly once to File.
+    unsafe {
+        let handle = ReOpenFile(
+            file.as_raw_handle(),
+            FILE_GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            0,
+        );
+        (handle != INVALID_HANDLE_VALUE).then(|| File::from_raw_handle(handle))
+    }
+}
+
 fn check_file(path: &Path, index: &[u8], message: &str) -> Result<()> {
     let f = File::open(path).with_context(|| path.display().to_string())?;
     let stat = f.metadata()?;
@@ -28,6 +47,10 @@ fn check_file(path: &Path, index: &[u8], message: &str) -> Result<()> {
         "Invalid index length"
     );
     thread_local! {static SCRATCH:std::cell::RefCell<Vec<u8>>=std::cell::RefCell::new(vec![0;CHUNK]);}
+    #[cfg(windows)]
+    let readers: Vec<_> = (1..rayon::current_num_threads().min(6))
+        .map(|_| reader(&f))
+        .collect();
     index[8..]
         .par_chunks_exact(32)
         .enumerate()
@@ -39,8 +62,13 @@ fn check_file(path: &Path, index: &[u8], message: &str) -> Result<()> {
                 #[cfg(unix)]
                 std::os::unix::fs::FileExt::read_exact_at(&f, data, offset)?;
                 #[cfg(windows)]
+                let handle = rayon::current_thread_index()
+                    .and_then(|i| readers.get(i))
+                    .and_then(Option::as_ref)
+                    .unwrap_or(&f);
+                #[cfg(windows)]
                 ensure!(
-                    std::os::windows::fs::FileExt::seek_read(&f, data, offset)? == data.len(),
+                    std::os::windows::fs::FileExt::seek_read(handle, data, offset)? == data.len(),
                     "{message}"
                 );
                 ensure!(blake3::hash(data).as_bytes() == expected, "{message}");

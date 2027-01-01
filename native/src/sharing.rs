@@ -152,8 +152,27 @@ fn read_profile(path: &Path) -> Result<(V, Files)> {
         .is_some_and(|x| x.eq_ignore_ascii_case("zip"))
     {
         ensure!(len <= 2_100_000_000, "Bundle too large");
-        let raw = fs::read(path)?;
-        let mut z = archive(&raw)?;
+        use std::io::{BufReader, Seek, SeekFrom};
+        let file = fs::File::open(path)?;
+        ensure!(file.metadata()?.len() <= 2_100_000_000, "Bundle too large");
+        let mut z = zip::ZipArchive::new(file.try_clone()?)?;
+        // Opening a profile only needs its directory and JSON. Count physical
+        // records because the ZIP reader collapses duplicate filenames.
+        let mut directory = BufReader::new(file);
+        directory.seek(SeekFrom::Start(z.central_directory_start()))?;
+        for _ in 0..z.len() {
+            let mut h = [0; 46];
+            directory.read_exact(&mut h)?;
+            ensure!(&h[..4] == b"PK\x01\x02", "Invalid ZIP directory");
+            let skip: i64 = h[28..34]
+                .chunks_exact(2)
+                .map(|b| i64::from(u16::from_le_bytes([b[0], b[1]])))
+                .sum();
+            directory.seek_relative(skip)?;
+        }
+        let mut signature = [0; 4];
+        directory.read_exact(&mut signature)?;
+        ensure!(&signature != b"PK\x01\x02", "Duplicate file");
         let doc = parse(&entry(&mut z, "profile.json", MAX_PROFILE)?)?;
         let mut total = 0;
         for (k, v) in obj(&doc["mods"])? {
@@ -653,4 +672,30 @@ fn perform(m: &mut Manager, q: &V) -> Result<V> {
         _ => bail!("Unknown command"),
     }
     Ok(V::Null)
+}
+
+#[test]
+fn profile_directory_rejects_shadowed_entries() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("bundle.zip");
+    let doc = br#"{"name":"Demo","mods":{}}"#.to_vec();
+    let valid = pack(vec![("profile.json".into(), doc.clone())], false)?;
+    fs::write(&path, valid)?;
+    assert_eq!(read_profile(&path)?.0["name"], "Demo");
+
+    let mut duplicate = pack(
+        vec![
+            ("profile.json".into(), doc.clone()),
+            ("shadow1.json".into(), doc),
+        ],
+        false,
+    )?;
+    for i in 0..=duplicate.len() - 12 {
+        if &duplicate[i..i + 12] == b"shadow1.json" {
+            duplicate[i..i + 12].copy_from_slice(b"profile.json");
+        }
+    }
+    fs::write(&path, duplicate)?;
+    assert!(read_profile(&path).is_err());
+    Ok(())
 }

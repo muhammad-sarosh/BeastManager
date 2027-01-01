@@ -135,20 +135,20 @@ fn validate(f: &V, value: &str) -> Result<()> {
     Ok(())
 }
 fn title(s: &str) -> String {
-    let chars = s.replace('_', " ").chars().collect::<Vec<_>>();
-    let mut out = String::new();
-    for (i, &c) in chars.iter().enumerate() {
-        if i > 0 && c.is_ascii_uppercase() {
-            let prev = chars[i - 1];
-            if prev.is_ascii_lowercase()
+    let mut chars = s.chars().peekable();
+    let mut out = String::with_capacity(s.len());
+    let mut prev = ' ';
+    while let Some(c) = chars.next() {
+        if c.is_ascii_uppercase()
+            && (prev.is_ascii_lowercase()
                 || prev.is_ascii_digit()
                 || (prev.is_ascii_uppercase()
-                    && chars.get(i + 1).is_some_and(char::is_ascii_lowercase))
-            {
-                out.push(' ');
-            }
+                    && chars.peek().is_some_and(char::is_ascii_lowercase)))
+        {
+            out.push(' ');
         }
-        out.push(c);
+        out.push(if c == '_' { ' ' } else { c });
+        prev = c;
     }
     out
 }
@@ -188,7 +188,10 @@ fn scan(text: &str) -> V {
                     skipped += 1;
                     break;
                 }
-                let mut meta = HashMap::new();
+                let mut kind = "";
+                let mut default = None;
+                let mut acceptable = None;
+                let mut range = None;
                 let mut desc = vec![];
                 let mut flags = false;
                 for c in comments.drain(..) {
@@ -197,15 +200,19 @@ fn scan(text: &str) -> V {
                     } else if c.starts_with("# Multiple values") {
                         flags = true;
                     } else if let Some((k, v)) = c[1..].split_once(':') {
-                        meta.insert(k.trim(), v.trim());
+                        match k.trim() {
+                            "Setting type" => kind = v.trim(),
+                            "Default value" => default = Some(v.trim()),
+                            "Acceptable values" => acceptable = Some(v.trim()),
+                            "Acceptable value range" => range = Some(v.trim()),
+                            _ => {}
+                        }
                     }
                 }
-                let kind = meta.get("Setting type").copied().unwrap_or("");
-                let choices = meta
-                    .get("Acceptable values")
+                let choices = acceptable
                     .map(|x| x.split(',').map(str::trim).collect::<Vec<_>>())
                     .unwrap_or_default();
-                let limits = meta.get("Acceptable value range").map(|s| {
+                let limits = range.map(|s| {
                     s.strip_prefix("From ")
                         .unwrap_or(s)
                         .split(" to ")
@@ -230,12 +237,32 @@ fn scan(text: &str) -> V {
                             .all(|s| s.parse::<i64>().is_ok_and(|n| n.unsigned_abs() < 1 << 30))
                     });
                 let value = raw.trim();
-                let mut f = json!({"index":i,"section":section,"key":key,"title":title(key),"value":value,"kind":kind,"description":desc.join(" ").trim(),"choices":choices,"flags":flags,"limits":limits,"slider":slider,"start":start+body.len()-raw.trim_start().len()});
+                let mut field = Map::with_capacity(13);
+                for (name, data) in [
+                    ("index", V::from(i)),
+                    ("section", V::from(section)),
+                    ("key", V::from(key)),
+                    ("title", V::String(title(key))),
+                    ("value", V::from(value)),
+                    ("kind", V::from(kind)),
+                    ("description", V::from(desc.join(" ").trim())),
+                    ("choices", json!(choices)),
+                    ("flags", V::Bool(flags)),
+                    ("limits", json!(limits)),
+                    ("slider", V::Bool(slider)),
+                    (
+                        "start",
+                        V::from(start + body.len() - raw.trim_start().len()),
+                    ),
+                ] {
+                    field.insert(name.to_owned(), data);
+                }
+                let mut f = V::Object(field);
                 if validate(&f, value).is_err() {
                     skipped += 1;
                     continue;
                 }
-                if let Some(x) = meta.get("Default value")
+                if let Some(x) = default
                     && validate(&f, x).is_ok()
                 {
                     f["default"] = json!(x);
@@ -247,7 +274,9 @@ fn scan(text: &str) -> V {
         }
         comments.clear();
     }
-    json!({"fields":fields,"skipped":skipped})
+    let mut data = json!({"skipped": skipped});
+    data["fields"] = V::Array(fields);
+    data
 }
 fn render(text: &str, fields: &V, changes: &V) -> Result<String> {
     let mut out = text.to_owned();

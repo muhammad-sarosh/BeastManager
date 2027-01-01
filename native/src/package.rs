@@ -180,11 +180,18 @@ pub fn checked_archive(raw: &[u8], package: bool) -> Result<Archive<'_>> {
     ensure!(names.len() == z.len(), "Invalid ZIP directory");
     Ok(z)
 }
-pub fn entry(z: &mut Archive<'_>, name: &str, limit: u64) -> Result<Vec<u8>> {
+pub fn entry<R: Read + std::io::Seek>(
+    z: &mut ZipArchive<R>,
+    name: &str,
+    limit: u64,
+) -> Result<Vec<u8>> {
     let f = z.by_name(name)?;
     let size = f.size();
     ensure!(size <= limit, "Package too large");
     let mut bytes = Vec::new();
+    // Reserve one extra byte for the bounded EOF/CRC check. Avoid reserving
+    // arbitrarily large sizes from an untrusted central directory.
+    bytes.try_reserve_exact((size.min(16 * 1024 * 1024) + 1) as usize)?;
     f.take(size + 1).read_to_end(&mut bytes)?;
     ensure!(bytes.len() as u64 == size, "Invalid ZIP entry size");
     Ok(bytes)
