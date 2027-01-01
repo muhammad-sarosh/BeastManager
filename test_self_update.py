@@ -19,7 +19,7 @@ def test(root):
     payload=archive.read_bytes()
     asset=dict(name=folder.name+'-Windows.zip',digest='sha256:'+'0'*64,size=len(payload))
     opener=Mock()
-    with patch.object(u,'ROOT',root),patch.object(u.sys,'frozen',True,create=True), \
+    with patch.object(u.sys,'platform','win32'), patch.object(u,'ROOT',root),patch.object(u.sys,'frozen',True,create=True), \
          patch.object(u,'build_opener',return_value=opener), \
          patch.object(u,'download',return_value=json.dumps(dict(tag_name='v'+v,assets=[asset]))):
         opener.open.return_value=archive.open('rb')
