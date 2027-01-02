@@ -4,7 +4,7 @@ use std::{
     net::{IpAddr, ToSocketAddrs},
     time::Duration,
 };
-const LATEST: &str = "https://api.github.com/repos/muhammad-sarosh/BeastManager/releases/latest";
+const MANAGER: &str = "muhammad-sarosh/BeastManager";
 
 fn public(ip: IpAddr) -> bool {
     if ip.is_multicast() || ip.is_loopback() || ip.is_unspecified() {
@@ -161,8 +161,93 @@ fn artifact(v: &str) -> String {
         }
     )
 }
+fn github_latest(repo: &str, template: Option<&str>) -> Result<V> {
+    let api = format!("https://api.github.com/repos/{repo}/releases/latest");
+    match info(&api, false) {
+        Err(e)
+            if matches!(
+                e.downcast_ref::<reqwest::Error>()
+                    .and_then(|e| e.status())
+                    .map(|s| s.as_u16()),
+                Some(403 | 429)
+            ) =>
+        {
+            web_latest(repo, template)
+                .context("GitHub API limited and public release lookup failed")
+        }
+        result => result,
+    }
+}
+
+// Use GitHub's stable-release redirect, never the first tag (which may be a prerelease).
+fn web_latest(repo: &str, template: Option<&str>) -> Result<V> {
+    let base = format!("https://github.com/{repo}/releases");
+    let client = reqwest::blocking::Client::builder()
+        .https_only(true)
+        .timeout(Duration::from_secs(15))
+        .user_agent(format!("BeastManager/{VERSION}"))
+        .build()?;
+    let page = client
+        .head(format!("{base}/latest"))
+        .send()?
+        .error_for_status()?;
+    let release = page
+        .url()
+        .as_str()
+        .strip_prefix(&format!("{base}/tag/"))
+        .context("Unexpected GitHub release redirect")?;
+    let v = release.strip_prefix('v').unwrap_or(release);
+    version(v)?;
+    if template.is_none() && version(v)? <= version(VERSION)? {
+        return Ok(json!({"tag_name":release}));
+    }
+    let name = template
+        .map(|s| s.replace("{version}", v))
+        .unwrap_or_else(|| artifact(v));
+    ensure!(!name.contains(['/', '\\']), "Invalid release asset");
+    let mut url = url::Url::parse(&format!("{base}/download/{release}"))?;
+    url.path_segments_mut().unwrap().push(&name);
+    let html = fetch(
+        &format!("{base}/expanded_assets/{release}"),
+        2_000_000,
+        false,
+        false,
+    )?;
+    let digest = asset_digest(std::str::from_utf8(&html)?, url.path())?;
+    let mut asset = json!({"name":name,"browser_download_url":url.as_str(),"digest":digest});
+    if template.is_none() {
+        let response = client.head(url).send()?.error_for_status()?;
+        asset["size"] = json!(
+            response
+                .headers()
+                .get(reqwest::header::CONTENT_LENGTH)
+                .context("Missing manager download size")?
+                .to_str()?
+                .parse::<u64>()?
+        );
+    }
+    Ok(json!({"tag_name":release,"assets":[asset]}))
+}
+
+fn asset_digest<'a>(html: &'a str, path: &str) -> Result<&'a str> {
+    // Scope the digest to the matching asset. Fail closed if GitHub changes its markup.
+    let link = format!("href=\"{path}\"");
+    let row = html
+        .split("</li>")
+        .find(|row| row.contains(&link))
+        .context("Matching GitHub release asset unavailable")?;
+    static DIGEST: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r">(sha256:[0-9a-f]{64})<").unwrap());
+    Ok(DIGEST
+        .captures(row)
+        .context("Missing GitHub release checksum")?
+        .get(1)
+        .unwrap()
+        .as_str())
+}
+
 pub fn manager_release() -> Result<Option<V>> {
-    let data = info(LATEST, false)?;
+    let data = github_latest(MANAGER, None)?;
     let v = tag(&data);
     if data["draft"] == true || data["prerelease"] == true || version(v)? <= version(VERSION)? {
         return Ok(None);
@@ -245,7 +330,11 @@ pub fn release(id: &str, u: &V, exact: Option<&str>) -> Result<V> {
                     failure.unwrap_or_else(|| anyhow::anyhow!("Exact release unavailable"))
                 })?
             } else {
-                info(&(base + latest), false)?
+                if github {
+                    github_latest(repo, Some(txt(&u["asset"])))?
+                } else {
+                    info(&(base + latest), false)?
+                }
             };
             let v = tag(&data);
             let name = txt(&u["asset"]).replace("{version}", v);
@@ -357,4 +446,49 @@ pub fn check(m: &Manager) -> Result<V> {
         }
     }
     Ok(json!({"updates":releases,"errors":errors,"manager":manager}))
+}
+
+#[test]
+fn checksum_stays_with_its_asset() {
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let html = format!(
+        r#"<li><a href="/first"></a><span>{digest}</span></li><li><a href="/second"></a></li>"#
+    );
+    assert_eq!(asset_digest(&html, "/first").unwrap(), digest);
+    assert!(asset_digest(&html, "/second").is_err());
+    assert!(asset_digest(&html, "/missing").is_err());
+}
+
+#[test]
+#[ignore = "live GitHub public release endpoints"]
+fn public_release_checks() -> Result<()> {
+    for (repo, template) in [
+        (MANAGER, None),
+        (
+            "muhammad-sarosh/Chained-Beasts-Presets",
+            Some("ChainedBeasts-Presets-{version}.zip"),
+        ),
+        (
+            "muhammad-sarosh/Chained-Beasts-Better-Eagle",
+            Some("BetterEagle-{version}.zip"),
+        ),
+        (
+            "muhammad-sarosh/Chained-Beasts-Couch-Online",
+            Some("CouchOnline-{version}.zip"),
+        ),
+    ] {
+        let data = web_latest(repo, template).with_context(|| repo)?;
+        println!("{repo} {}", tag(&data));
+        if template.is_some() {
+            let asset = &data["assets"][0];
+            let bytes = fetch(
+                txt(&asset["browser_download_url"]),
+                160_000_000,
+                false,
+                false,
+            )?;
+            assert_eq!(asset["digest"], format!("sha256:{}", sha(&bytes)));
+        }
+    }
+    Ok(())
 }
